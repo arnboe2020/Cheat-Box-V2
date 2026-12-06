@@ -1,0 +1,11 @@
+# Build artifacts
+bin/
+obj/
+*.dll
+*.pdb
+
+# Visual Studio / VS Code caches
+.vs/
+*.user
+*.suo
+*.sln.docstates
