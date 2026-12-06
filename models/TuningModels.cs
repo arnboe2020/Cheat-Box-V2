@@ -27,6 +27,7 @@ namespace BetterCheatboxV2.Models
 
         public bool HasBatteryData;
         public float BatteryCharge;
+        public float BatteryMaxCharge;
         public bool BatteryDeadFlag;
 
         public bool HasCamshaftData;
@@ -50,9 +51,13 @@ namespace BetterCheatboxV2.Models
         public float FrontAntiRoll;
         public float FrontBump;
         public float FrontRebound;
+        public float FrontTravel;
+        public float FrontCamber;
         public float RearSpringRate;
         public float RearAntiRoll;
         public float RearBump;
         public float RearRebound;
+        public float RearTravel;
+        public float RearCamber;
     }
 }

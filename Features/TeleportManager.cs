@@ -11,6 +11,8 @@ namespace BetterCheatBoxNamespace.Features
     /// </summary>
     public class TeleportManager
     {
+        // Outside the front door of the house (original Home button position, clear of garage/Satsuma)
+        private static readonly Vector3 HomeDoorCoords = new Vector3(-9.5f, 0.35f, 11.5f);
         // Vanilla abandoned mansion / Loppe House mod site coordinates
         private static readonly Vector3 LoppeHouseFallbackCoords = new Vector3(1360f, 10f, 796f);
 
@@ -25,6 +27,11 @@ namespace BetterCheatBoxNamespace.Features
 
             Locations = new TPMeToObject[]
             {
+                new TPMeToObject
+                {
+                    buttonName = "Home",
+                    vector = HomeDoorCoords
+                },
                 new TPMeToObject
                 {
                     buttonName = "Store",

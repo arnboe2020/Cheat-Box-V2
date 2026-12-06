@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,11 +8,13 @@ using BetterCheatBoxNamespace.Models;
 using BetterCheatBoxNamespace.UI;
 using BetterCheatboxV2.Features;
 using BetterCheatboxV2.UI;
+using CheatBoxV2.Features;
 using HutongGames.PlayMaker;
 using HutongGames.PlayMaker.Actions;
 using MSCLoader;
 using UnityEngine;
 using UnityEngine.UI;
+using Object = UnityEngine.Object;
 
 namespace BetterCheatBoxNamespace
 {
@@ -23,14 +26,12 @@ namespace BetterCheatBoxNamespace
         public override string ID => "CheatBoxV2";
         public override string Name => "Cheat Box V2";
         public override string Author => "ELS";
-        public override string Version => "1.0.7";
+        public override string Version => "1.1.7";
 
         // MSCLoader 1.4.2 Keybinds & Settings
         private SettingsKeybind guiKeybind;
         private SettingsKeybind tuningHudBind;
         private SettingsKeybind screenshotBind;
-        private SettingsKeybind pauseBind;
-        private SettingsKeybind noclipBind;
         private SettingsKeybind flyForward;
         private SettingsKeybind flyBack;
         private SettingsKeybind flyLeft;
@@ -46,9 +47,11 @@ namespace BetterCheatBoxNamespace
         private readonly TeleportManager teleportManager = new TeleportManager();
         private readonly PlayerCheatsManager playerCheats = new PlayerCheatsManager();
         private readonly WorldToolsManager worldTools = new WorldToolsManager();
+        private readonly KeysManager keysManager = new KeysManager();
         private readonly VehicleTuningManager tuningManager = new VehicleTuningManager();
         private readonly MainCheatWindow mainWindow = new MainCheatWindow();
         private readonly TuningWindow tuningWindow = new TuningWindow();
+        private readonly StrutGuideWindow strutGuideWindow = new StrutGuideWindow();
 
         // Input locking while cheat menu is open
         private bool guiShow;
@@ -68,16 +71,17 @@ namespace BetterCheatBoxNamespace
 
         private void Mod_OnMenuLoad()
         {
+            tuningManager.Reset();
+            keysManager.Reset();
+            worldTools.ResetSkip();
             CheatBoxV2.Features.SilentUpdateChecker.CheckInMenu(Version);
         }
 
         private void Mod_Settings()
         {
-            guiKeybind = Keybind.Add("ShowGUI", "Show Cheat GUI", KeyCode.C, KeyCode.LeftControl);
+            guiKeybind = Keybind.Add("ShowGUI", "Show Cheat GUI", KeyCode.K);
             tuningHudBind = Keybind.Add("TuningHUD", "Toggle F9 Tuning Monitor", KeyCode.F9);
-            pauseBind = Keybind.Add("pause", "Pause keybind", KeyCode.None);
             screenshotBind = Keybind.Add("screenshot", "Screenshot keybind", KeyCode.LeftAlt, KeyCode.LeftControl);
-            noclipBind = Keybind.Add("noclip", "Noclip keybind", KeyCode.None);
 
             flyForward = Keybind.Add("FlyMoveF", "Fly forwards", KeyCode.W);
             flyBack = Keybind.Add("FlyMoveB", "Fly backwards", KeyCode.S);
@@ -122,6 +126,8 @@ namespace BetterCheatBoxNamespace
             playerCheats.Initialize(sceneIndex);
             teleportManager.Initialize(playerCheats.Player, sceneIndex);
             worldTools.Initialize(sceneIndex);
+            keysManager.Initialize();
+            tuningManager.Initialize();
             mainWindow.InitializeLayout();
         }
 
@@ -139,20 +145,15 @@ namespace BetterCheatBoxNamespace
             if (screenshotBind != null && screenshotBind.GetKeybindDown())
                 playerCheats.TakeScreenshot();
 
-            if (pauseBind != null && pauseBind.GetKeybindDown())
-                playerCheats.TogglePause();
-
-            if (noclipBind != null && noclipBind.GetKeybindDown())
-            {
-                playerCheats.ToggleNoClip();
-                playerCheats.DoResetNoClip = false;
-            }
-
             if (playerCheats.FlyMode)
                 playerCheats.HandleFlyMovement(flyForward, flyBack, flyLeft, flyRight, flyAscend, flyDescend);
 
+            worldTools.UpdateTimeSkip(playerCheats.Player);
+            if (worldTools.IsSkippingToTime)
+                playerCheats.ZeroNeeds();
+
             playerCheats.Update();
-            tuningManager.Update(tuningWindow.IsOpen);
+            tuningManager.Update(tuningWindow.IsOpen || strutGuideWindow.IsOpen);
         }
 
         private void Mod_OnGUI()
@@ -164,15 +165,18 @@ namespace BetterCheatBoxNamespace
                     teleportManager,
                     playerCheats,
                     worldTools,
+                    keysManager,
                     tuningManager,
                     tuningWindow,
+                    strutGuideWindow,
                     screenshotBind);
             }
 
             if (tuningWindow.IsOpen)
-            {
-                tuningWindow.Draw(tuningManager);
-            }
+                tuningWindow.Draw(tuningManager, strutGuideWindow);
+
+            if (strutGuideWindow.IsOpen)
+                strutGuideWindow.Draw();
         }
 
         public void GuiToggle(bool justHide = false)
@@ -194,6 +198,30 @@ namespace BetterCheatBoxNamespace
         public void AddLocation(TPMeToObject location)
         {
             teleportManager.AddLocation(location);
+        }
+
+        /// <summary>
+        /// Public API for external mods (e.g. Loppe House) to register a PlayMaker Global Int key.
+        /// </summary>
+        public void RegisterGlobalFsmKey(string displayName, string globalFsmIntName)
+        {
+            keysManager.RegisterGlobalFsmKey(displayName, globalFsmIntName);
+        }
+
+        /// <summary>
+        /// Public API for external mods to register a PlayMaker Global Bool key.
+        /// </summary>
+        public void RegisterGlobalFsmBoolKey(string displayName, string globalFsmBoolName)
+        {
+            keysManager.RegisterGlobalFsmBoolKey(displayName, globalFsmBoolName);
+        }
+
+        /// <summary>
+        /// Public API for external mods to register a custom callback-driven key toggle.
+        /// </summary>
+        public void RegisterCustomKey(string displayName, Func<bool> isOwnedGetter, Action<bool> setOwnedSetter)
+        {
+            keysManager.RegisterCustomKey(displayName, isOwnedGetter, setOwnedSetter);
         }
 
         private void UpdateUpscale()

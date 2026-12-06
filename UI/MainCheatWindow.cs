@@ -6,6 +6,7 @@ using BetterCheatBoxNamespace.Models;
 using BetterCheatboxV2.Features;
 using BetterCheatboxV2.Models;
 using BetterCheatboxV2.UI;
+using CheatBoxV2.Features;
 using MSCLoader;
 using UnityEngine;
 
@@ -20,8 +21,7 @@ namespace BetterCheatBoxNamespace.UI
         {
             None = -1,
             Timescaler = 0,
-            Keys = 1,
-            SpawnObjects = 2
+            Keys = 1
         }
 
         private Rect guiBox;
@@ -73,23 +73,26 @@ namespace BetterCheatBoxNamespace.UI
             TeleportManager teleport,
             PlayerCheatsManager playerCheats,
             WorldToolsManager worldTools,
+            KeysManager keysManager,
             VehicleTuningManager tuningManager,
             TuningWindow tuningWindow,
+            StrutGuideWindow strutGuide,
             SettingsKeybind screenshotBind)
         {
             CheatUITheme.EnsureInitialized();
 
-            DrawMainPanel(version, teleport, playerCheats, worldTools, tuningManager, tuningWindow, screenshotBind);
-            DrawSideSubmenu(playerCheats, worldTools);
+            DrawMainPanel(version, teleport, playerCheats, keysManager, tuningManager, tuningWindow, strutGuide, screenshotBind);
+            DrawSideSubmenu(playerCheats, worldTools, keysManager);
         }
 
         private void DrawMainPanel(
             string version,
             TeleportManager teleport,
             PlayerCheatsManager playerCheats,
-            WorldToolsManager worldTools,
+            KeysManager keysManager,
             VehicleTuningManager tuningManager,
             TuningWindow tuningWindow,
+            StrutGuideWindow strutGuide,
             SettingsKeybind screenshotBind)
         {
             GUILayout.BeginArea(guiBox, CheatUITheme.MainWindowStyle);
@@ -110,7 +113,7 @@ namespace BetterCheatBoxNamespace.UI
             // 3-Column Body
             GUILayout.BeginHorizontal();
 
-            // Column 1: Teleport me to (Store, Repair shop, Drag strip, Loppe house)
+            // Column 1: Teleport me to (Home, Store, Repair shop, Drag strip, Loppe house)
             DrawTeleportColumn(teleport);
 
             GUILayout.Space(8f);
@@ -121,7 +124,7 @@ namespace BetterCheatBoxNamespace.UI
             GUILayout.Space(8f);
 
             // Column 3: Tools & Tuning HUD [F9]
-            DrawToolsColumn(worldTools, tuningManager, tuningWindow);
+            DrawToolsColumn(keysManager, tuningManager, tuningWindow, strutGuide);
 
             GUILayout.EndHorizontal();
 
@@ -129,7 +132,7 @@ namespace BetterCheatBoxNamespace.UI
             GUILayout.Box(GUIContent.none, CheatUITheme.DividerStyle, GUILayout.ExpandWidth(true));
             GUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
-            GUILayout.Label("<color=#9C9CA8>Crimson Edition  |  F9: Live Tuning Monitor  |  ESC: Close</color>", CheatUITheme.MutedLabelStyle);
+            GUILayout.Label("<color=#9C9CA8>Crimson Edition  |  K: Menu  |  F9: Tuning HUD  |  ESC: Close</color>", CheatUITheme.MutedLabelStyle);
             GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
 
@@ -246,15 +249,10 @@ namespace BetterCheatBoxNamespace.UI
             if (GUILayout.Button("Save game", CheatUITheme.ButtonStyle))
                 cheats.SaveAndExitToMenu();
 
-            if (GUILayout.Button(cheats.Paused ? "<color=#FF5566>Unpause</color>" : "Pause",
-                cheats.Paused ? CheatUITheme.ActiveButtonStyle : CheatUITheme.ButtonStyle))
-                cheats.TogglePause();
-
             if (GUILayout.Button(string.Format("Noclip: {0}", cheats.FlyMode ? "<color=#4ADE80>ON</color>" : "OFF"),
                 cheats.FlyMode ? CheatUITheme.ActiveButtonStyle : CheatUITheme.ButtonStyle))
             {
                 cheats.ToggleNoClip();
-                cheats.DoResetNoClip = false;
             }
 
             if (screenshotBind != null)
@@ -268,9 +266,10 @@ namespace BetterCheatBoxNamespace.UI
         }
 
         private void DrawToolsColumn(
-            WorldToolsManager worldTools,
+            KeysManager keysManager,
             VehicleTuningManager tuningManager,
-            TuningWindow tuningWindow)
+            TuningWindow tuningWindow,
+            StrutGuideWindow strutGuide)
         {
             GUILayout.BeginVertical(CheatUITheme.PanelStyle, colButtonWidth);
             GUILayout.Label(string.Format("<size={0}>Tools:</size>", (int)(subtitleSize + 1)), CheatUITheme.SectionTitleStyle);
@@ -278,15 +277,10 @@ namespace BetterCheatBoxNamespace.UI
             if (GUILayout.Button("Timescaler", activeSideTab == SideMenuTab.Timescaler ? CheatUITheme.ActiveButtonStyle : CheatUITheme.ButtonStyle))
                 ToggleSideTab(SideMenuTab.Timescaler);
 
-            if (worldTools.PlayerKeys == null)
+            if (keysManager == null || keysManager.Keys == null || keysManager.Keys.Count == 0)
                 GUILayout.Button("Keys", CheatUITheme.DisabledButtonStyle);
             else if (GUILayout.Button("Keys", activeSideTab == SideMenuTab.Keys ? CheatUITheme.ActiveButtonStyle : CheatUITheme.ButtonStyle))
                 ToggleSideTab(SideMenuTab.Keys);
-
-            if (worldTools.SpawnObjectList == null)
-                GUILayout.Button("Spawn objects", CheatUITheme.DisabledButtonStyle);
-            else if (GUILayout.Button("Spawn objects", activeSideTab == SideMenuTab.SpawnObjects ? CheatUITheme.ActiveButtonStyle : CheatUITheme.ButtonStyle))
-                ToggleSideTab(SideMenuTab.SpawnObjects);
 
             GUILayout.Space(12f);
             GUILayout.Label(string.Format("<size={0}>Tuning Monitor [F9]:</size>", (int)(subtitleSize + 1)), CheatUITheme.SectionTitleStyle);
@@ -301,6 +295,13 @@ namespace BetterCheatBoxNamespace.UI
             if (GUILayout.Button(guideLabel, CheatUITheme.ButtonStyle))
                 tuningManager.ToggleGoalMode();
 
+            if (strutGuide != null)
+            {
+                string strutState = strutGuide.IsOpen ? "Strut Guide: <color=#4ADE80>OPEN</color>" : "Strut Guide: CLOSED";
+                if (GUILayout.Button(strutState, strutGuide.IsOpen ? CheatUITheme.ActiveButtonStyle : CheatUITheme.ButtonStyle))
+                    strutGuide.IsOpen = !strutGuide.IsOpen;
+            }
+
             GUILayout.FlexibleSpace();
             GUILayout.EndVertical();
         }
@@ -311,14 +312,14 @@ namespace BetterCheatBoxNamespace.UI
             subMenuScroll = Vector2.zero;
         }
 
-        private void DrawSideSubmenu(PlayerCheatsManager playerCheats, WorldToolsManager worldTools)
+        private void DrawSideSubmenu(PlayerCheatsManager playerCheats, WorldToolsManager worldTools, KeysManager keysManager)
         {
             if (activeSideTab == SideMenuTab.None)
                 return;
 
             string title = activeSideTab == SideMenuTab.Timescaler
                 ? "TimeScaler & Skips"
-                : (activeSideTab == SideMenuTab.Keys ? "Keys" : "Spawn Objects");
+                : "Keys";
 
             GUILayout.BeginArea(sideGuiBox, CheatUITheme.MainWindowStyle);
             GUILayout.BeginVertical();
@@ -337,13 +338,10 @@ namespace BetterCheatBoxNamespace.UI
             switch (activeSideTab)
             {
                 case SideMenuTab.Timescaler:
-                    DrawTimescalerContent(worldTools);
+                    DrawTimescalerContent(worldTools, playerCheats.Player);
                     break;
                 case SideMenuTab.Keys:
-                    DrawKeysContent(worldTools);
-                    break;
-                case SideMenuTab.SpawnObjects:
-                    DrawSpawnObjectsContent(playerCheats, worldTools);
+                    DrawKeysContent(keysManager);
                     break;
             }
 
@@ -354,15 +352,11 @@ namespace BetterCheatBoxNamespace.UI
             GUILayout.EndArea();
         }
 
-        private void DrawTimescalerContent(WorldToolsManager world)
+        private void DrawTimescalerContent(WorldToolsManager world, Transform player)
         {
             if (world.Hours != null && world.Minutes != null)
             {
-                int hour = world.Hours.Value;
-                if (world.SecondHour != null && world.SecondHour.Value)
-                    hour++;
-                hour %= 24;
-                GUILayout.Label(string.Format("Time: {0:00}:{1:00}", hour, (int)world.Minutes.Value), CheatUITheme.HeaderStyle);
+                GUILayout.Label(string.Format("Time: {0:00}:{1:00}", world.GetCurrentHour(), (int)world.Minutes.Value), CheatUITheme.HeaderStyle);
             }
 
             if (world.TimeScale != null)
@@ -388,6 +382,13 @@ namespace BetterCheatBoxNamespace.UI
                         world.TimeScale.Value = parsedTs;
                 }
                 GUILayout.EndHorizontal();
+
+                GUILayout.Space(8f);
+                GUILayout.Label("Skip to time (Locked):", CheatUITheme.SectionTitleStyle);
+
+                DrawSkipToHourButton(world, player, 8);
+                DrawSkipToHourButton(world, player, 12);
+                DrawSkipToHourButton(world, player, 20);
             }
 
             GUILayout.Space(8f);
@@ -458,44 +459,38 @@ namespace BetterCheatBoxNamespace.UI
             GUILayout.EndHorizontal();
         }
 
-        private void DrawKeysContent(WorldToolsManager world)
+        private void DrawSkipToHourButton(WorldToolsManager world, Transform player, int targetHour)
         {
-            if (world.PlayerKeys == null)
-                return;
+            bool active = world.IsSkippingToTime && world.TargetSkipHour == targetHour;
+            string label = active
+                ? string.Format("<color=#FF5566>Skipping to {0:00}:00... (Cancel)</color>", targetHour)
+                : string.Format("Skip to {0:00}:00", targetHour);
 
-            for (int i = 0; i < world.PlayerKeys.Length; i++)
+            if (GUILayout.Button(label, active ? CheatUITheme.ActiveButtonStyle : CheatUITheme.ButtonStyle, subButtonWidth))
+                world.ToggleSkipToHour(targetHour, player);
+        }
+
+        private void DrawKeysContent(KeysManager keysManager)
+        {
+            if (keysManager == null || keysManager.Keys == null || keysManager.Keys.Count == 0)
             {
-                PlayerKey key = world.PlayerKeys[i];
-                if (key.keyValue == null)
+                GUILayout.Label("No keys found.", CheatUITheme.MutedLabelStyle, subButtonWidth);
+                return;
+            }
+
+            for (int i = 0; i < keysManager.Keys.Count; i++)
+            {
+                KeysManager.IKeyEntry key = keysManager.Keys[i];
+                if (!key.IsAvailable)
                 {
-                    GUILayout.Button(key.buttonName + ": N/A", CheatUITheme.DisabledButtonStyle, subButtonWidth);
+                    GUILayout.Button(key.DisplayName + ": N/A", CheatUITheme.DisabledButtonStyle, subButtonWidth);
                     continue;
                 }
 
-                bool owned = key.keyValue.Value > 0;
-                string label = string.Format("{0}: {1}", key.buttonName, owned ? "<color=#4ADE80>YES</color>" : "NO");
+                bool owned = key.IsOwned;
+                string label = string.Format("{0}: {1}", key.DisplayName, owned ? "<color=#4ADE80>YES</color>" : "NO");
                 if (GUILayout.Button(label, owned ? CheatUITheme.ActiveButtonStyle : CheatUITheme.ButtonStyle, subButtonWidth))
-                    key.keyValue.Value = owned ? 0 : 1;
-            }
-        }
-
-        private void DrawSpawnObjectsContent(PlayerCheatsManager cheats, WorldToolsManager world)
-        {
-            if (world.SpawnObjectList == null || world.SpawnObjectList.items == null)
-                return;
-
-            GUILayout.Label(string.Format("Spawn amount: {0}", world.SpawnAmount), CheatUITheme.LabelStyle);
-            world.SpawnAmount = (int)GUILayout.HorizontalSlider(world.SpawnAmount, 1f, 40f, subButtonWidth);
-            GUILayout.Space(6f);
-
-            for (int i = 0; i < world.SpawnObjectList.items.Length; i++)
-            {
-                TPMeToObject item = world.SpawnObjectList.items[i];
-                bool valid = item.transform != null || item.transforms != null;
-                GUIStyle style = valid ? CheatUITheme.ButtonStyle : CheatUITheme.DisabledButtonStyle;
-
-                if (GUILayout.Button(item.buttonName, style, subButtonWidth) && valid)
-                    world.SpawnAtPlayer(item, cheats.Player);
+                    key.Toggle();
             }
         }
 

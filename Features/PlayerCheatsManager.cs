@@ -33,12 +33,9 @@ namespace BetterCheatBoxNamespace.Features
         public GameObject CopController { get; private set; }
         public GameObject CopsAtHome { get; private set; }
 
-        // Flight / Pause / Screenshot
-        public bool Paused { get; private set; }
+        // Flight / Screenshot
         public bool FlyMode { get; private set; }
-        public bool DoResetNoClip;
         public float FlySpeed = 10f;
-        public float PreviousTimeScale = 1f;
         public int Upscale = 1;
 
         private readonly List<Collider> notEnabledColliders = new List<Collider>();
@@ -173,7 +170,7 @@ namespace BetterCheatBoxNamespace.Features
             }
         }
 
-        private void ZeroNeeds()
+        public void ZeroNeeds()
         {
             if (NeedVariables == null)
                 return;
@@ -246,29 +243,6 @@ namespace BetterCheatBoxNamespace.Features
             {
                 // Ignore collider edge-case errors during vehicle transitions
             }
-        }
-
-        public void TogglePause()
-        {
-            Paused = !Paused;
-            if (Paused)
-            {
-                PreviousTimeScale = Time.timeScale;
-                if (!FlyMode)
-                {
-                    ToggleNoClip();
-                    DoResetNoClip = true;
-                }
-            }
-            else if (DoResetNoClip && FlyMode)
-            {
-                ToggleNoClip();
-                DoResetNoClip = false;
-            }
-
-            Time.timeScale = !Paused ? PreviousTimeScale : 0.00001f;
-            if (subtitleString != null)
-                subtitleString.Value = Paused ? "<color=orange>Paused</color>" : "<color=red>Unpaused</color>";
         }
 
         public void HandleFlyMovement(

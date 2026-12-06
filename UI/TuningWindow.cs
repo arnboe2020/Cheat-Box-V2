@@ -8,8 +8,8 @@ namespace BetterCheatboxV2.UI
     /// <summary>
     /// Read-only F9 Tuning Monitor HUD.
     /// Starts in Lindell Inspection mode, colors each valve individually when in target,
-    /// computes estimated 4th-gear top speed range from final drive ratio, and replaces
-    /// suspension readout in Inspection mode with an in-depth inspection, belt & sound guide.
+    /// computes estimated 4th-gear top speed range from final drive ratio, simplifies battery
+    /// readout to Volts or DEAD, and links to the in-depth Rally Strut Guide.
     /// </summary>
     public class TuningWindow
     {
@@ -22,7 +22,7 @@ namespace BetterCheatboxV2.UI
         private GUIStyle wrappedLabelStyle;
         private GUIStyle wrappedMutedStyle;
 
-        public void Draw(VehicleTuningManager tuning)
+        public void Draw(VehicleTuningManager tuning, StrutGuideWindow strutGuide = null)
         {
             if (!IsOpen) return;
             CheatUITheme.EnsureInitialized();
@@ -43,7 +43,7 @@ namespace BetterCheatboxV2.UI
             WindowRect = GUI.Window(
                 9412,
                 WindowRect,
-                delegate(int id) { DrawReadOnlyHud(tuning.Readout, tuning.GoalMode); },
+                delegate(int id) { DrawReadOnlyHud(tuning.Readout, tuning.GoalMode, strutGuide); },
                 "Live Tuning Monitor [F9] (Read-Only)",
                 CheatUITheme.HudWindowStyle
             );
@@ -64,7 +64,7 @@ namespace BetterCheatboxV2.UI
             }
         }
 
-        private void DrawReadOnlyHud(LiveTuningReadout r, TuningGoalMode goalMode)
+        private void DrawReadOnlyHud(LiveTuningReadout r, TuningGoalMode goalMode, StrutGuideWindow strutGuide)
         {
             CultureInfo inv = CultureInfo.InvariantCulture;
 
@@ -116,48 +116,21 @@ namespace BetterCheatboxV2.UI
                 : (oilWarn ? string.Format(inv, "{0:F1} bar (CHECK!)", r.OilPressure) : string.Format(inv, "{0:F1} bar (Target 2-6)", r.OilPressure));
             CheatUITheme.DrawReadoutRow("Oil Pressure", oilText, oilStyle);
 
-            // Battery (Dead vs Low vs Healthy across MSC CurrentCharge / Voltage / % scales)
+            // Battery: strictly Volts or DEAD
             if (!r.HasBatteryData)
             {
                 CheatUITheme.DrawReadoutRow("Battery", "Not detected", CheatUITheme.MutedLabelStyle);
             }
-            else if (float.IsNaN(r.BatteryCharge) || r.BatteryDeadFlag)
+            else if (float.IsNaN(r.BatteryCharge) || r.BatteryDeadFlag || r.BatteryCharge <= 0.1f)
             {
-                CheatUITheme.DrawReadoutRow("Battery", "DEAD (Corrupted / Replace)", CheatUITheme.ValueWarnStyle);
+                CheatUITheme.DrawReadoutRow("Battery", "DEAD", CheatUITheme.ValueWarnStyle);
             }
-            else if (r.BatteryCharge <= 0.1f)
-            {
-                CheatUITheme.DrawReadoutRow("Battery", "DEAD (0.0 - Flat)", CheatUITheme.ValueWarnStyle);
-            }
-            else if (r.BatteryCharge >= 145.0f)
-            {
-                CheatUITheme.DrawReadoutRow(
-                    "Battery",
-                    string.Format(inv, "{0:F0} (DEAD / Needs Charge)", r.BatteryCharge),
-                    CheatUITheme.ValueWarnStyle);
-            }
-            else if (r.BatteryCharge >= 100.0f)
-            {
-                bool battWeak = r.BatteryCharge > 136.0f;
-                CheatUITheme.DrawReadoutRow(
-                    "Battery",
-                    string.Format(inv, "{0:F0} ({1})", r.BatteryCharge, battWeak ? "LOW - Charge" : "OK (Healthy)"),
-                    battWeak ? CheatUITheme.ValueWarnStyle : CheatUITheme.ValueGoodStyle);
-            }
-            else if (r.BatteryCharge <= 16.0f)
+            else
             {
                 bool battOk = r.BatteryCharge >= 11.5f;
                 CheatUITheme.DrawReadoutRow(
                     "Battery",
-                    string.Format(inv, "{0:F1}V ({1})", r.BatteryCharge, battOk ? "OK" : "LOW / DEAD"),
-                    battOk ? CheatUITheme.ValueGoodStyle : CheatUITheme.ValueWarnStyle);
-            }
-            else
-            {
-                bool battOk = r.BatteryCharge >= 40.0f;
-                CheatUITheme.DrawReadoutRow(
-                    "Battery",
-                    string.Format(inv, "{0:F0}% ({1})", r.BatteryCharge, battOk ? "OK" : "LOW"),
+                    string.Format(inv, "{0:F1} V", r.BatteryCharge),
                     battOk ? CheatUITheme.ValueGoodStyle : CheatUITheme.ValueWarnStyle);
             }
             GUILayout.EndVertical();
@@ -182,7 +155,7 @@ namespace BetterCheatboxV2.UI
             if (r.HasDistributorData)
             {
                 bool inBaseRange = r.DistributorAngleDeg >= 13.0f && r.DistributorAngleDeg <= 15.0f;
-                bool inNosRange = !isInspection && r.DistributorAngleDeg >= 11.0f && r.DistributorAngleDeg <= 12.6f;
+                bool inNosRange = !isInspection && r.DistributorAngleDeg >= 11.0f && r.DistributorAngleDeg <= 13.0f;
                 bool distGood = inBaseRange || inNosRange;
                 string distTarget;
                 if (isInspection)
@@ -193,13 +166,13 @@ namespace BetterCheatboxV2.UI
                 {
                     distTarget = "NOS 1000+ PSI";
                 }
-                else if (r.DistributorAngleDeg > 11.9f && r.DistributorAngleDeg <= 12.6f)
+                else if (r.DistributorAngleDeg > 11.9f && r.DistributorAngleDeg <= 13.0f)
                 {
                     distTarget = "NOS ~750 PSI";
                 }
                 else
                 {
-                    distTarget = "NA 14.8-15 / NOS 11-12.5";
+                    distTarget = "NA 14.8-15 / NOS 11-13";
                 }
                 CheatUITheme.DrawReadoutRow(
                     "Distributor Timing",
@@ -244,7 +217,7 @@ namespace BetterCheatboxV2.UI
             }
             GUILayout.EndVertical();
 
-            // Rocker Shaft Valves (Each cylinder highlighted separately + aligned Perfect targets)
+            // Rocker Shaft Valves
             GUILayout.BeginVertical(CheatUITheme.PanelStyle);
             GUILayout.Label("Rocker Shaft Valves (Intake / Exhaust)", CheatUITheme.HeaderStyle);
             if (r.HasRockerData)
@@ -262,7 +235,6 @@ namespace BetterCheatboxV2.UI
 
             if (isInspection)
             {
-                // In Inspection mode, hide Suspension & Dampers and show physical/legal inspection requirements only
                 GUILayout.BeginVertical(CheatUITheme.PanelStyle);
                 GUILayout.Label("Target Guide: Lindell Inspection Pass", CheatUITheme.HeaderStyle);
                 GUILayout.Label("Tires: Standard or Gommer Gobra ONLY (NO Rally/Slicks/Old Mansion).", wrappedLabelStyle);
@@ -274,7 +246,7 @@ namespace BetterCheatboxV2.UI
             }
             else
             {
-                // Suspension & Dampers (Power mode only, readout only)
+                // Suspension & Dampers (Power mode only)
                 GUILayout.BeginVertical(CheatUITheme.PanelStyle);
                 GUILayout.Label("Suspension & Dampers (Live Readout)", CheatUITheme.HeaderStyle);
                 if (r.HasSuspensionData)
@@ -288,6 +260,13 @@ namespace BetterCheatboxV2.UI
                 {
                     CheatUITheme.DrawReadoutRow("Suspension", "Not detected", CheatUITheme.MutedLabelStyle);
                 }
+
+                if (strutGuide != null)
+                {
+                    string btnText = strutGuide.IsOpen ? "Hide In-Depth Strut Guide" : "Open In-Depth Strut Guide";
+                    if (GUILayout.Button(btnText, strutGuide.IsOpen ? CheatUITheme.ActiveButtonStyle : CheatUITheme.ButtonStyle))
+                        strutGuide.IsOpen = !strutGuide.IsOpen;
+                }
                 GUILayout.EndVertical();
 
                 GUILayout.BeginVertical(CheatUITheme.PanelStyle);
@@ -295,14 +274,14 @@ namespace BetterCheatboxV2.UI
                 GUILayout.Label("AFR: 13.1:1 (Safe max power: 13.0 - 13.3) | Cam: ALIGNED", wrappedLabelStyle);
                 GUILayout.Label("Valves: Intake 8.0 | Exhaust 7.0 (Oil 2-6 bar | Temp 75-105C)", wrappedLabelStyle);
                 GUILayout.Space(2);
-                GUILayout.Label("Racing (Without NOS): 14.8 - 15.0 deg", CheatUITheme.SubHeaderStyle);
-                GUILayout.Label("15.0 is the hard ceiling before pinging starts on a fully upgraded NA engine. If you hear chirping at high RPM, drop to 14.5-14.8.", wrappedMutedStyle);
-                GUILayout.Label("Racing (With NOS ~750 PSI / 3/4 Valve): 12.5 deg", CheatUITheme.SubHeaderStyle);
-                GUILayout.Label("Best balance for highway runs; gives high boost power without completely crippling off-NOS driving.", wrappedMutedStyle);
-                GUILayout.Label("Racing (With NOS ~1000+ PSI / Full Valve): 11.0 - 11.8 deg", CheatUITheme.SubHeaderStyle);
-                GUILayout.Label("Required for full bottle pressure. Engine feels sluggish and loses ~15-20 HP whenever the NOS switch is off.", wrappedMutedStyle);
+                GUILayout.Label("Best Without NOS (N/A Racing): 14.8 - 15.0 deg", CheatUITheme.SubHeaderStyle);
+                GUILayout.Label("15.0 deg is the ceiling for peak naturally aspirated power. If you hear metallic chirping/pinging at high RPM, retard slightly to 14.5 - 14.7 deg.", wrappedMutedStyle);
+                GUILayout.Label("Best With NOS (~750 PSI / 3/4 Valve): 12.5 - 13.0 deg", CheatUITheme.SubHeaderStyle);
+                GUILayout.Label("Sweet spot for mixed highway & boost use. Gives strong nitrous pull without feeling completely sluggish off-bottle.", wrappedMutedStyle);
+                GUILayout.Label("Best With NOS (~1000+ PSI / Full Valve): 11.0 - 11.8 deg", CheatUITheme.SubHeaderStyle);
+                GUILayout.Label("Always activate N2O under load and retard until ticking stops; full pressure costs ~15-20 HP off-NOS to protect pistons & head gasket.", wrappedMutedStyle);
                 GUILayout.Space(2);
-                GUILayout.Label("Struts Guide: Soft Bump absorbs dirt/bumps; Stiff helps tarmac turn-in. Higher Rebound reduces bounce over jumps; Lower keeps tires planted.", wrappedMutedStyle);
+                GUILayout.Label("Disclaimer: Mods that alter engine power, fuel/ignition curves, or bottle pressure can change your best distributor timing & AFR values.", wrappedMutedStyle);
                 GUILayout.EndVertical();
             }
 

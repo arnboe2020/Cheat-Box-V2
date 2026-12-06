@@ -1,61 +1,60 @@
 using System;
-using System.Reflection;
+using System.Collections.Generic;
 using BetterCheatboxV2.Models;
+using BetterCheatboxV2.Utils;
 using HutongGames.PlayMaker;
 using UnityEngine;
 
 namespace BetterCheatboxV2.Features
 {
     /// <summary>
-    /// Reads live Satsuma telemetry for the F9 Tuning Monitor HUD.
-    /// Caches component and FSM references with throttled rebinding to minimize per-frame overhead.
+    /// Pure read-only live tuning sensor for My Summer Car.
+    /// Reads live suspension, spring, damper, camshaft alignment, distributor advance,
+    /// rocker valve lash, carburetor AFR, alternator belt, battery volts/dead, and engine temp/oil.
     /// </summary>
     public class VehicleTuningManager
     {
-        public LiveTuningReadout Readout { get; private set; }
-        public TuningGoalMode GoalMode { get; set; }
+        public readonly LiveTuningReadout Readout = new LiveTuningReadout();
+        public TuningGoalMode GoalMode = TuningGoalMode.Inspection;
+        public string TargetVehicleName = "SATSUMA(557kg, 248)";
 
-        private GameObject satsumaGo;
-        private Rigidbody satsumaRb;
+        private GameObject vehicleObj;
         private Component drivetrain;
-        private FieldInfo dtRpmField;
-        private FieldInfo dtGearField;
-        private FieldInfo dtVeloField;
-        private FieldInfo dtFinalDriveField;
+        private Component axlesComponent;
+        private object frontAxleObj;
+        private object rearAxleObj;
+        private readonly List<WheelCollider> wheelColliders = new List<WheelCollider>();
 
-        private FsmFloat gearRatioFsm;
-        private FsmFloat engineTempFsm;
-        private FsmFloat oilPressureFsm;
+        private PlayMakerFSM camshaftFsm;
+        private FsmFloat camshaftVar;
 
-        private FsmFloat batteryChargeFsm;
-        private FsmBool batteryDeadFsm;
+        private PlayMakerFSM distributorFsm;
+        private FsmFloat distributorVar;
 
-        private FsmFloat camshaftAngleFsm;
-        private FsmFloat distributorAngleFsm;
-        private FsmFloat carbAfrFsm;
-        private FsmFloat beltTensionFsm;
+        private PlayMakerFSM carburetorFsm;
+        private FsmFloat afrLiveVar;
+        private FsmFloat carbScrewVar;
+        private readonly List<FsmFloat> racingCarbVars = new List<FsmFloat>();
 
-        private readonly FsmFloat[] intakeValveFsms = new FsmFloat[4];
-        private readonly FsmFloat[] exhaustValveFsms = new FsmFloat[4];
-        private bool rockerBound;
+        private PlayMakerFSM alternatorBeltFsm;
+        private FsmFloat alternatorBeltVar;
 
-        private FsmFloat frontSpringFsm;
-        private FsmFloat frontAntiRollFsm;
-        private FsmFloat frontBumpFsm;
-        private FsmFloat frontReboundFsm;
-        private FsmFloat rearSpringFsm;
-        private FsmFloat rearAntiRollFsm;
-        private FsmFloat rearBumpFsm;
-        private FsmFloat rearReboundFsm;
+        private PlayMakerFSM rockerFsm;
+        private readonly FsmFloat[] intakeVars = new FsmFloat[4];
+        private readonly FsmFloat[] exhaustVars = new FsmFloat[4];
 
-        private float nextBindCheckTime;
-        private const float RebindIntervalSeconds = 1.5f;
+        private PlayMakerFSM finalGearFsm;
+        private FsmFloat engineTempVar;
+        private FsmFloat oilPressureVar;
 
-        public VehicleTuningManager()
-        {
-            Readout = new LiveTuningReadout();
-            GoalMode = TuningGoalMode.Inspection; // Starts in Lindell Inspection mode
-        }
+        private PlayMakerFSM batteryFsm;
+        private FsmFloat batteryChargeVar;
+        private FsmFloat batteryVoltsVar;
+        private FsmBool batteryDeadVar;
+
+        private readonly List<PlayMakerFSM> suspensionFsms = new List<PlayMakerFSM>();
+
+        private float rescanCooldown;
 
         public void ToggleGoalMode()
         {
@@ -64,246 +63,690 @@ namespace BetterCheatboxV2.Features
                 : TuningGoalMode.Inspection;
         }
 
-        public void Update(bool hudOpen)
+        public void Reset()
         {
-            if (!hudOpen)
-                return;
+            vehicleObj = null;
+            drivetrain = null;
+            axlesComponent = null;
+            frontAxleObj = null;
+            rearAxleObj = null;
+            wheelColliders.Clear();
+            suspensionFsms.Clear();
+            racingCarbVars.Clear();
 
-            float now = Time.unscaledTime;
-            if (satsumaGo == null || now >= nextBindCheckTime)
-            {
-                nextBindCheckTime = now + RebindIntervalSeconds;
-                EnsureBound();
-            }
+            camshaftFsm = null;
+            camshaftVar = null;
+            distributorFsm = null;
+            distributorVar = null;
+            carburetorFsm = null;
+            afrLiveVar = null;
+            carbScrewVar = null;
+            alternatorBeltFsm = null;
+            alternatorBeltVar = null;
+            rockerFsm = null;
+            finalGearFsm = null;
+            engineTempVar = null;
+            oilPressureVar = null;
+            batteryFsm = null;
+            batteryChargeVar = null;
+            batteryVoltsVar = null;
+            batteryDeadVar = null;
 
-            if (satsumaGo == null)
-            {
-                Readout.VehicleFound = false;
-                Readout.VehicleName = "SATSUMA(557kg, 248)";
-                return;
-            }
-
-            Readout.VehicleFound = true;
-            Readout.VehicleName = satsumaGo.name;
-
-            UpdateDrivetrainTelemetry();
-            UpdateEngineTelemetry();
-            UpdateTuningPartsTelemetry();
-            UpdateSuspensionTelemetry();
-        }
-
-        private void EnsureBound()
-        {
-            if (satsumaGo == null)
-                satsumaGo = GameObject.Find("SATSUMA(557kg, 248)");
-
-            if (satsumaGo == null)
-                return;
-
-            if (satsumaRb == null)
-                satsumaRb = satsumaGo.GetComponent<Rigidbody>();
-
-            if (drivetrain == null)
-                BindDrivetrain();
-
-            if (gearRatioFsm == null)
-                gearRatioFsm = FindFsmFloatInPaths(new[] { "Database/DatabaseMechanics/Gearbox", "SATSUMA(557kg, 248)/CarSimulation/Gearbox" }, new[] { "FinalGear", "GearRatio", "Ratio" });
-
-            if (engineTempFsm == null)
-                engineTempFsm = FindFsmFloatInPaths(new[] { "Database/DatabaseMechanics/Cooling", "Database/DatabaseMechanics/Coolant", "SATSUMA(557kg, 248)/CarSimulation/Engine", "SATSUMA(557kg, 248)/CarSimulation/Cooling" }, new[] { "EngineTemp", "WaterTemp", "CoolantTemp", "Temp" });
-
-            if (oilPressureFsm == null)
-                oilPressureFsm = FindFsmFloatInPaths(new[] { "Database/DatabaseMechanics/Oilpan", "SATSUMA(557kg, 248)/CarSimulation/Engine", "SATSUMA(557kg, 248)/CarSimulation/Oil" }, new[] { "OilPressure", "Pressure" });
-
-            if (batteryChargeFsm == null)
-            {
-                PlayMakerFSM battFsm = FindPartFsm(new[] { "battery(Clone)", "Database/DatabaseMechanics/Battery" });
-                if (battFsm != null)
-                {
-                    batteryChargeFsm = FindAnyFloat(battFsm, new[] { "CurrentCharge", "Charge", "Voltage" });
-                    batteryDeadFsm = FindAnyBool(battFsm, new[] { "Dead", "Damaged" });
-                }
-            }
-
-            if (camshaftAngleFsm == null)
-                camshaftAngleFsm = FindFsmFloatInPaths(new[] { "camshaft gear(Clone)", "Database/DatabaseMechanics/CamshaftGear" }, new[] { "Angle", "Rotation", "Timing", "Offset" });
-
-            if (distributorAngleFsm == null)
-                distributorAngleFsm = FindFsmFloatInPaths(new[] { "distributor(Clone)", "Database/DatabaseMechanics/Distributor" }, new[] { "SparkTiming", "Timing", "Angle", "Advance" });
-
-            if (carbAfrFsm == null)
-                carbAfrFsm = FindFsmFloatInPaths(new[] { "carburator(Clone)", "twin carburators(Clone)", "racing carburators(Clone)", "Database/DatabaseMechanics/Carburator", "SATSUMA(557kg, 248)/CarSimulation/Engine" }, new[] { "AirFuelRatio", "AFR", "Mixture", "FuelMixture" });
-
-            if (beltTensionFsm == null)
-                beltTensionFsm = FindFsmFloatInPaths(new[] { "alternator(Clone)", "fan belt(Clone)", "Database/DatabaseMechanics/Alternator" }, new[] { "BeltTension", "Tension", "Adjustment", "Tightness" });
-
-            if (!rockerBound)
-                BindRockerShaft();
-
-            if (frontSpringFsm == null)
-                BindSuspension();
-        }
-
-        private void BindDrivetrain()
-        {
-            drivetrain = satsumaGo.GetComponent("Drivetrain");
-            if (drivetrain == null)
-                return;
-
-            Type t = drivetrain.GetType();
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            dtRpmField = t.GetField("rpm", flags);
-            dtGearField = t.GetField("gear", flags);
-            dtVeloField = t.GetField("velo", flags);
-            dtFinalDriveField = t.GetField("finalDriveRatio", flags) ?? t.GetField("ratio", flags);
-        }
-
-        private void BindRockerShaft()
-        {
-            PlayMakerFSM rockerFsm = FindPartFsm(new[] { "rocker shaft(Clone)", "Database/DatabaseMechanics/RockerShaft" });
-            if (rockerFsm == null)
-                return;
-
-            string[][] inCandidates = new string[][]
-            {
-                new[] { "Cyl1In", "Intake1", "In1", "Valve1" },
-                new[] { "Cyl2In", "Intake2", "In2", "Valve3" },
-                new[] { "Cyl3In", "Intake3", "In3", "Valve5" },
-                new[] { "Cyl4In", "Intake4", "In4", "Valve7" }
-            };
-            string[][] exCandidates = new string[][]
-            {
-                new[] { "Cyl1Ex", "Exhaust1", "Ex1", "Valve2" },
-                new[] { "Cyl2Ex", "Exhaust2", "Ex2", "Valve4" },
-                new[] { "Cyl3Ex", "Exhaust3", "Ex3", "Valve6" },
-                new[] { "Cyl4Ex", "Exhaust4", "Ex4", "Valve8" }
-            };
-
-            bool anyFound = false;
             for (int i = 0; i < 4; i++)
             {
-                intakeValveFsms[i] = FindAnyFloat(rockerFsm, inCandidates[i]);
-                exhaustValveFsms[i] = FindAnyFloat(rockerFsm, exCandidates[i]);
-                if (intakeValveFsms[i] != null || exhaustValveFsms[i] != null)
-                    anyFound = true;
+                intakeVars[i] = null;
+                exhaustVars[i] = null;
+                Readout.IntakeValves[i] = 0f;
+                Readout.ExhaustValves[i] = 0f;
             }
 
-            rockerBound = anyFound;
+            Readout.VehicleName = TargetVehicleName;
+            Readout.VehicleFound = false;
+            Readout.SpeedKmh = 0f;
+            Readout.Rpm = 0f;
+            Readout.Gear = "N";
+            Readout.FinalDriveRatio = 0f;
+            Readout.EngineTemp = 0f;
+            Readout.OilPressure = 0f;
+            Readout.HasBatteryData = false;
+            Readout.BatteryCharge = 0f;
+            Readout.BatteryMaxCharge = 0f;
+            Readout.BatteryDeadFlag = false;
+            Readout.HasCamshaftData = false;
+            Readout.CamshaftAngleDeg = 0f;
+            Readout.HasDistributorData = false;
+            Readout.DistributorAngleDeg = 0f;
+            Readout.HasCarburetorData = false;
+            Readout.CarburetorAfr = 0f;
+            Readout.HasAlternatorBeltData = false;
+            Readout.AlternatorBeltTension = 0f;
+            Readout.HasRockerData = false;
+            Readout.HasSuspensionData = false;
+            Readout.FrontSpringRate = 0f;
+            Readout.FrontBump = 0f;
+            Readout.FrontRebound = 0f;
+            Readout.FrontTravel = 0f;
+            Readout.FrontAntiRoll = 0f;
+            Readout.FrontCamber = 0f;
+            Readout.RearSpringRate = 0f;
+            Readout.RearBump = 0f;
+            Readout.RearRebound = 0f;
+            Readout.RearTravel = 0f;
+            Readout.RearAntiRoll = 0f;
+            Readout.RearCamber = 0f;
+            rescanCooldown = 0f;
         }
 
-        private void BindSuspension()
+        public void Initialize()
         {
-            PlayMakerFSM frontFsm = FindPartFsm(new[] { "rally strut fl(Clone)", "strut fl(Clone)", "Database/DatabaseMechanics/SuspensionFront" });
-            if (frontFsm != null)
-            {
-                frontSpringFsm = FindAnyFloat(frontFsm, new[] { "SpringRate", "Spring" });
-                frontAntiRollFsm = FindAnyFloat(frontFsm, new[] { "AntiRoll", "ARB" });
-                frontBumpFsm = FindAnyFloat(frontFsm, new[] { "Bump", "BumpDamping" });
-                frontReboundFsm = FindAnyFloat(frontFsm, new[] { "Rebound", "ReboundDamping" });
-            }
-
-            PlayMakerFSM rearFsm = FindPartFsm(new[] { "rally shock absorber(Clone)", "shock absorber(Clone)", "Database/DatabaseMechanics/SuspensionRear" });
-            if (rearFsm != null)
-            {
-                rearSpringFsm = FindAnyFloat(rearFsm, new[] { "SpringRate", "Spring" });
-                rearAntiRollFsm = FindAnyFloat(rearFsm, new[] { "AntiRoll", "ARB" });
-                rearBumpFsm = FindAnyFloat(rearFsm, new[] { "Bump", "BumpDamping" });
-                rearReboundFsm = FindAnyFloat(rearFsm, new[] { "Rebound", "ReboundDamping" });
-            }
+            Reset();
+            BindVehicle(TargetVehicleName);
         }
 
-        private void UpdateDrivetrainTelemetry()
+        public void BindVehicle(string vehicleName)
         {
-            float speedMs = 0f;
-            if (dtVeloField != null && drivetrain != null)
-                speedMs = Convert.ToSingle(dtVeloField.GetValue(drivetrain));
-            else if (satsumaRb != null)
-                speedMs = satsumaRb.velocity.magnitude;
+            TargetVehicleName = vehicleName;
+            Reset();
+            vehicleObj = GameObject.Find(vehicleName);
+            Readout.VehicleName = vehicleName;
+            Readout.VehicleFound = vehicleObj != null;
 
-            Readout.SpeedKmh = Mathf.Abs(speedMs) * 3.6f;
+            if (vehicleObj == null) return;
 
-            if (drivetrain != null)
+            drivetrain = ReflectionHelper.FindComponentByTypeName(vehicleObj, "Drivetrain");
+            axlesComponent = ReflectionHelper.FindComponentByTypeName(vehicleObj, "Axles");
+
+            if (axlesComponent != null)
             {
-                if (dtRpmField != null)
-                    Readout.Rpm = Convert.ToSingle(dtRpmField.GetValue(drivetrain));
+                frontAxleObj = ReflectionHelper.GetMemberValue(axlesComponent, "frontAxle");
+                rearAxleObj = ReflectionHelper.GetMemberValue(axlesComponent, "rearAxle");
+            }
 
-                if (dtGearField != null)
+            WheelCollider[] wcs = vehicleObj.GetComponentsInChildren<WheelCollider>(true);
+            for (int i = 0; i < wcs.Length; i++)
+            {
+                if (wcs[i] != null) wheelColliders.Add(wcs[i]);
+            }
+
+            DiscoverTuningFsms();
+            RefreshReadout();
+        }
+
+        private void DiscoverTuningFsms()
+        {
+            if (vehicleObj == null) return;
+
+            // Scan installed child FSMs on the vehicle first (higher priority than loose spare parts)
+            PlayMakerFSM[] childFsms = vehicleObj.GetComponentsInChildren<PlayMakerFSM>(true);
+            for (int i = 0; i < childFsms.Length; i++) ClassifyFsm(childFsms[i]);
+
+            // Scan Database mechanics second (handles fluids/battery/electrics/engine state under Database)
+            GameObject dbObj = GameObject.Find("Database");
+            if (dbObj != null)
+            {
+                PlayMakerFSM[] dbFsms = dbObj.GetComponentsInChildren<PlayMakerFSM>(true);
+                for (int i = 0; i < dbFsms.Length; i++) ClassifyFsm(dbFsms[i]);
+            }
+
+            // Fallback global search for any MSC parts or gauge FSMs whose hierarchy sits outside the car root
+            string[] partSearches = new string[]
+            {
+                "camshaft", "distributor", "carburat", "carburet", "racingcarb",
+                "alternator", "rocker", "gear", "strut", "shock", "rally", "cooling",
+                "afr", "oil", "gauge", "engine", "radiator", "water", "databasemotor",
+                "carsimulation", "battery", "electric"
+            };
+
+            PlayMakerFSM[] allFsms = UnityEngine.Object.FindObjectsOfType<PlayMakerFSM>();
+            for (int i = 0; i < allFsms.Length; i++)
+            {
+                PlayMakerFSM fsm = allFsms[i];
+                if (fsm == null || fsm.gameObject == null) continue;
+                string goName = fsm.gameObject.name;
+
+                for (int k = 0; k < partSearches.Length; k++)
                 {
-                    int gearIndex = Convert.ToInt32(dtGearField.GetValue(drivetrain));
-                    Readout.Gear = FormatGear(gearIndex);
+                    if (goName.IndexOf(partSearches[k], StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        ClassifyFsm(fsm);
+                        break;
+                    }
+                }
+            }
+
+            if (engineTempVar == null)
+                engineTempVar = FsmHelper.FindGlobalFloat("EngineTemp", "WaterTemp", "CoolantTemp");
+
+            if (oilPressureVar == null)
+                oilPressureVar = FsmHelper.FindGlobalFloat("OilPressure");
+        }
+
+        private void ClassifyFsm(PlayMakerFSM fsm)
+        {
+            if (fsm == null || fsm.gameObject == null || fsm.FsmVariables == null) return;
+            string goName = fsm.gameObject.name;
+            string fsmName = fsm.FsmName ?? string.Empty;
+
+            // 1. Camshaft Gear
+            if (goName.IndexOf("Camshaft", StringComparison.OrdinalIgnoreCase) >= 0 && camshaftVar == null)
+            {
+                FsmFloat f = FindFloatByKeysOrSubstrings(fsm,
+                    new string[] { "Angle", "CamshaftAngle", "Timing", "Adjust" },
+                    new string[] { "angle", "timing", "adjust" });
+                if (f != null)
+                {
+                    camshaftFsm = fsm;
+                    camshaftVar = f;
+                }
+            }
+
+            // 2. Distributor (MSC uses SparkAngle)
+            if (goName.IndexOf("Distributor", StringComparison.OrdinalIgnoreCase) >= 0 && distributorVar == null)
+            {
+                FsmFloat f = FindFloatByKeysOrSubstrings(fsm,
+                    new string[] { "SparkAngle", "Angle", "Timing", "Advance", "SparkTiming", "Adjust", "Rotation", "Deg" },
+                    new string[] { "spark", "angle", "timing", "advance", "adjust" });
+                if (f != null)
+                {
+                    distributorFsm = fsm;
+                    distributorVar = f;
+                }
+            }
+
+            // 3. Carburetor / AFR (MSC spells it "carburator", "twin carburator", "racing carburators")
+            bool isCarbObject =
+                goName.IndexOf("Carburat", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                goName.IndexOf("Carburet", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                goName.IndexOf("RacingCarb", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            bool isAfrSource =
+                isCarbObject ||
+                goName.IndexOf("AFR", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                goName.IndexOf("CarSimulation", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                fsmName.IndexOf("AFR", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                fsmName.IndexOf("Fuel", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                fsmName.IndexOf("Carb", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (isAfrSource)
+            {
+                FsmFloat liveAfr = FindFloatByKeysOrSubstrings(fsm,
+                    new string[] { "AFR", "AirFuelRatio", "AirFuel", "FuelRatio", "CurrentAFR" },
+                    new string[] { "afr", "airfuel" });
+
+                if (liveAfr != null && (afrLiveVar == null || (afrLiveVar.Value <= 0.1f && liveAfr.Value > 0.1f)))
+                {
+                    carburetorFsm = fsm;
+                    afrLiveVar = liveAfr;
                 }
 
-                if (dtFinalDriveField != null)
-                    Readout.FinalDriveRatio = Convert.ToSingle(dtFinalDriveField.GetValue(drivetrain));
-                else if (gearRatioFsm != null)
-                    Readout.FinalDriveRatio = gearRatioFsm.Value;
-            }
-            else if (gearRatioFsm != null)
-            {
-                Readout.FinalDriveRatio = gearRatioFsm.Value;
-            }
-        }
-
-        private void UpdateEngineTelemetry()
-        {
-            if (engineTempFsm != null)
-                Readout.EngineTemp = engineTempFsm.Value;
-
-            if (oilPressureFsm != null)
-                Readout.OilPressure = oilPressureFsm.Value;
-
-            Readout.HasBatteryData = batteryChargeFsm != null;
-            if (batteryChargeFsm != null)
-                Readout.BatteryCharge = batteryChargeFsm.Value;
-            Readout.BatteryDeadFlag = batteryDeadFsm != null && batteryDeadFsm.Value;
-        }
-
-        private void UpdateTuningPartsTelemetry()
-        {
-            Readout.HasCamshaftData = camshaftAngleFsm != null;
-            if (camshaftAngleFsm != null)
-                Readout.CamshaftAngleDeg = camshaftAngleFsm.Value;
-
-            Readout.HasDistributorData = distributorAngleFsm != null;
-            if (distributorAngleFsm != null)
-                Readout.DistributorAngleDeg = distributorAngleFsm.Value;
-
-            Readout.HasCarburetorData = carbAfrFsm != null;
-            if (carbAfrFsm != null)
-                Readout.CarburetorAfr = carbAfrFsm.Value;
-
-            Readout.HasAlternatorBeltData = beltTensionFsm != null;
-            if (beltTensionFsm != null)
-                Readout.AlternatorBeltTension = beltTensionFsm.Value;
-
-            Readout.HasRockerData = rockerBound;
-            if (rockerBound)
-            {
-                for (int i = 0; i < 4; i++)
+                if (isCarbObject)
                 {
-                    if (intakeValveFsms[i] != null)
-                        Readout.IntakeValves[i] = intakeValveFsms[i].Value;
-                    if (exhaustValveFsms[i] != null)
-                        Readout.ExhaustValves[i] = exhaustValveFsms[i].Value;
+                    if (carbScrewVar == null)
+                    {
+                        FsmFloat adj = FindFloatByKeysOrSubstrings(fsm,
+                            new string[] { "IdleAdjust", "Mixture", "Adjust", "Screw" },
+                            new string[] { "idleadjust", "mixture", "mix", "adjust" });
+                        if (adj != null)
+                        {
+                            if (carburetorFsm == null) carburetorFsm = fsm;
+                            carbScrewVar = adj;
+                        }
+                    }
+
+                    if (racingCarbVars.Count == 0)
+                    {
+                        for (int b = 1; b <= 4; b++)
+                        {
+                            FsmFloat barrel = FsmHelper.FindFsmFloat(fsm,
+                                "Adjust" + b, "IdleAdjust" + b, "Carb" + b, "Barrel" + b);
+                            if (barrel != null) racingCarbVars.Add(barrel);
+                        }
+                    }
                 }
             }
+
+            // 3b. Alternator Belt Tightness / Rotation (MSC saves AlternatorRotation ~7.0 at 2 ticks loose)
+            if (goName.IndexOf("Alternator", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                goName.IndexOf("Wire", StringComparison.OrdinalIgnoreCase) < 0 &&
+                alternatorBeltVar == null)
+            {
+                FsmFloat beltFloat = FsmHelper.FindFsmFloat(fsm,
+                    "BeltTension", "BeltTightness", "AlternatorRotation", "Rotation", "Tension", "Belt", "Angle", "Adjust");
+
+                if (beltFloat == null && fsm.FsmVariables.FloatVariables != null)
+                {
+                    FsmFloat[] floats = fsm.FsmVariables.FloatVariables;
+                    for (int i = 0; i < floats.Length; i++)
+                    {
+                        FsmFloat f = floats[i];
+                        if (f == null || string.IsNullOrEmpty(f.Name)) continue;
+                        string lower = f.Name.ToLowerInvariant();
+                        if (lower.IndexOf("wear", StringComparison.Ordinal) >= 0 ||
+                            lower.IndexOf("bolt", StringComparison.Ordinal) >= 0 ||
+                            lower.IndexOf("tight", StringComparison.Ordinal) >= 0 ||
+                            lower.IndexOf("charge", StringComparison.Ordinal) >= 0 ||
+                            lower.IndexOf("volt", StringComparison.Ordinal) >= 0 ||
+                            lower.IndexOf("amp", StringComparison.Ordinal) >= 0 ||
+                            lower.IndexOf("rpm", StringComparison.Ordinal) >= 0) continue;
+
+                        if (lower.IndexOf("rotat", StringComparison.Ordinal) >= 0 ||
+                            lower.IndexOf("belt", StringComparison.Ordinal) >= 0 ||
+                            lower.IndexOf("tension", StringComparison.Ordinal) >= 0 ||
+                            lower.IndexOf("angle", StringComparison.Ordinal) >= 0)
+                        {
+                            beltFloat = f;
+                            break;
+                        }
+                    }
+                }
+
+                if (beltFloat != null)
+                {
+                    alternatorBeltFsm = fsm;
+                    alternatorBeltVar = beltFloat;
+                }
+            }
+
+            // 4. Rocker Shaft Valves (MSC uses Cyl1In..Cyl4In / Cyl1Ex..Cyl4Ex)
+            if (goName.IndexOf("Rocker", StringComparison.OrdinalIgnoreCase) >= 0 && rockerFsm == null)
+            {
+                if (TryBindRockerVariables(fsm))
+                {
+                    rockerFsm = fsm;
+                }
+            }
+
+            // 5. Final Drive Ratio
+            if (goName.IndexOf("FinalGear", StringComparison.OrdinalIgnoreCase) >= 0 && finalGearFsm == null)
+            {
+                finalGearFsm = fsm;
+            }
+
+            // 6. Engine Temp & Oil Pressure
+            if (engineTempVar == null)
+            {
+                bool isThermalFsm =
+                    goName.IndexOf("Cool", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    goName.IndexOf("Engine", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    goName.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    goName.IndexOf("Radiator", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    fsmName.IndexOf("Cool", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    fsmName.IndexOf("Temp", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                engineTempVar = isThermalFsm
+                    ? FindFloatByKeysOrSubstrings(fsm,
+                        new string[] { "EngineTemp", "WaterTemp", "CoolantTemp", "Temp" },
+                        new string[] { "enginetemp", "watertemp", "coolanttemp" })
+                    : FsmHelper.FindFsmFloat(fsm, "EngineTemp", "WaterTemp", "CoolantTemp");
+            }
+
+            if (oilPressureVar == null)
+            {
+                bool isOilFsm =
+                    goName.IndexOf("Oil", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    fsmName.IndexOf("Oil", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    fsmName.IndexOf("Engine", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                oilPressureVar = isOilFsm
+                    ? FindFloatByKeysOrSubstrings(fsm,
+                        new string[] { "OilPressure", "Pressure" },
+                        new string[] { "oilpressure" })
+                    : FsmHelper.FindFsmFloat(fsm, "OilPressure");
+            }
+
+            // 6b. Battery Charge / Voltage / Dead State
+            bool isBatteryFsm =
+                (goName.IndexOf("Battery", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                 goName.IndexOf("Charger", StringComparison.OrdinalIgnoreCase) < 0) ||
+                goName.IndexOf("Electric", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                fsmName.IndexOf("Battery", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            if (isBatteryFsm)
+            {
+                if (batteryChargeVar == null)
+                {
+                    FsmFloat ch = FsmHelper.FindFsmFloat(fsm, "CurrentCharge", "BatteryCharge", "Charge");
+                    if (ch != null)
+                    {
+                        batteryFsm = fsm;
+                        batteryChargeVar = ch;
+                        if (batteryDeadVar == null)
+                            batteryDeadVar = FsmHelper.FindFsmBool(fsm, "Dead", "BatteryDead", "Broken", "Damaged");
+                    }
+                }
+
+                if (batteryVoltsVar == null)
+                {
+                    FsmFloat v = FsmHelper.FindFsmFloat(fsm, "Voltage", "BatteryVoltage", "Volts");
+                    if (v != null)
+                    {
+                        if (batteryFsm == null) batteryFsm = fsm;
+                        batteryVoltsVar = v;
+                        if (batteryDeadVar == null)
+                            batteryDeadVar = FsmHelper.FindFsmBool(fsm, "Dead", "BatteryDead", "Broken", "Damaged");
+                    }
+                }
+            }
+
+            // 7. Rally / Aftermarket Suspension Struts
+            if (goName.IndexOf("Strut", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                goName.IndexOf("Shock", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                goName.IndexOf("Rally", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                if (!suspensionFsms.Contains(fsm)) suspensionFsms.Add(fsm);
+            }
         }
 
-        private void UpdateSuspensionTelemetry()
+        private bool TryBindRockerVariables(PlayMakerFSM fsm)
         {
-            bool hasFront = frontBumpFsm != null || frontSpringFsm != null;
-            bool hasRear = rearBumpFsm != null || rearSpringFsm != null;
-            Readout.HasSuspensionData = hasFront || hasRear;
+            FsmFloat[] inFound = new FsmFloat[4];
+            FsmFloat[] exFound = new FsmFloat[4];
 
-            if (frontSpringFsm != null) Readout.FrontSpringRate = frontSpringFsm.Value;
-            if (frontAntiRollFsm != null) Readout.FrontAntiRoll = frontAntiRollFsm.Value;
-            if (frontBumpFsm != null) Readout.FrontBump = frontBumpFsm.Value;
-            if (frontReboundFsm != null) Readout.FrontRebound = frontReboundFsm.Value;
+            inFound[0] = FsmHelper.FindFsmFloat(fsm, "Cyl1In", "Cylinder1In", "Cyl1Intake", "Intake1", "In1", "Valve1", "ValveIn1", "Adjust1", "Screw1");
+            inFound[1] = FsmHelper.FindFsmFloat(fsm, "Cyl2In", "Cylinder2In", "Cyl2Intake", "Intake2", "In2", "Valve3", "ValveIn2", "Adjust3", "Screw3");
+            inFound[2] = FsmHelper.FindFsmFloat(fsm, "Cyl3In", "Cylinder3In", "Cyl3Intake", "Intake3", "In3", "Valve5", "ValveIn3", "Adjust5", "Screw5");
+            inFound[3] = FsmHelper.FindFsmFloat(fsm, "Cyl4In", "Cylinder4In", "Cyl4Intake", "Intake4", "In4", "Valve7", "ValveIn4", "Adjust7", "Screw7");
 
-            if (rearSpringFsm != null) Readout.RearSpringRate = rearSpringFsm.Value;
-            if (rearAntiRollFsm != null) Readout.RearAntiRoll = rearAntiRollFsm.Value;
-            if (rearBumpFsm != null) Readout.RearBump = rearBumpFsm.Value;
-            if (rearReboundFsm != null) Readout.RearRebound = rearReboundFsm.Value;
+            exFound[0] = FsmHelper.FindFsmFloat(fsm, "Cyl1Ex", "Cylinder1Ex", "Cyl1Exhaust", "Exhaust1", "Ex1", "Valve2", "ValveEx1", "Adjust2", "Screw2");
+            exFound[1] = FsmHelper.FindFsmFloat(fsm, "Cyl2Ex", "Cylinder2Ex", "Cyl2Exhaust", "Exhaust2", "Ex2", "Valve4", "ValveEx2", "Adjust4", "Screw4");
+            exFound[2] = FsmHelper.FindFsmFloat(fsm, "Cyl3Ex", "Cylinder3Ex", "Cyl3Exhaust", "Exhaust3", "Ex3", "Valve6", "ValveEx3", "Adjust6", "Screw6");
+            exFound[3] = FsmHelper.FindFsmFloat(fsm, "Cyl4Ex", "Cylinder4Ex", "Cyl4Exhaust", "Exhaust4", "Ex4", "Valve8", "ValveEx4", "Adjust8", "Screw8");
+
+            int matched = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                if (inFound[i] != null) matched++;
+                if (exFound[i] != null) matched++;
+            }
+
+            if (matched < 4 && fsm.FsmVariables.FloatVariables != null)
+            {
+                FsmFloat[] floats = fsm.FsmVariables.FloatVariables;
+                for (int i = 0; i < floats.Length; i++)
+                {
+                    FsmFloat f = floats[i];
+                    if (f == null || string.IsNullOrEmpty(f.Name)) continue;
+                    string n = f.Name.ToLowerInvariant();
+
+                    int cylIdx = -1;
+                    if (n.IndexOf("1", StringComparison.Ordinal) >= 0) cylIdx = 0;
+                    else if (n.IndexOf("2", StringComparison.Ordinal) >= 0) cylIdx = 1;
+                    else if (n.IndexOf("3", StringComparison.Ordinal) >= 0) cylIdx = 2;
+                    else if (n.IndexOf("4", StringComparison.Ordinal) >= 0) cylIdx = 3;
+
+                    if (cylIdx < 0) continue;
+
+                    if ((n.IndexOf("in", StringComparison.Ordinal) >= 0) && inFound[cylIdx] == null)
+                    {
+                        inFound[cylIdx] = f;
+                        matched++;
+                    }
+                    else if ((n.IndexOf("ex", StringComparison.Ordinal) >= 0) && exFound[cylIdx] == null)
+                    {
+                        exFound[cylIdx] = f;
+                        matched++;
+                    }
+                }
+            }
+
+            if (matched == 0) return false;
+
+            for (int i = 0; i < 4; i++)
+            {
+                intakeVars[i] = inFound[i];
+                exhaustVars[i] = exFound[i];
+            }
+            return true;
+        }
+
+        private static FsmFloat FindFloatByKeysOrSubstrings(PlayMakerFSM fsm, string[] exactKeys, string[] lowerSubstrings)
+        {
+            FsmFloat exact = FsmHelper.FindFsmFloat(fsm, exactKeys);
+            if (exact != null) return exact;
+
+            if (fsm == null || fsm.FsmVariables == null || fsm.FsmVariables.FloatVariables == null || lowerSubstrings == null)
+                return null;
+
+            FsmFloat[] allFloats = fsm.FsmVariables.FloatVariables;
+            for (int i = 0; i < allFloats.Length; i++)
+            {
+                FsmFloat f = allFloats[i];
+                if (f == null || string.IsNullOrEmpty(f.Name)) continue;
+                string lower = f.Name.ToLowerInvariant();
+                if (lower.IndexOf("wear", StringComparison.Ordinal) >= 0 ||
+                    lower.IndexOf("bolt", StringComparison.Ordinal) >= 0 ||
+                    lower.IndexOf("tight", StringComparison.Ordinal) >= 0) continue;
+
+                for (int s = 0; s < lowerSubstrings.Length; s++)
+                {
+                    if (lower.IndexOf(lowerSubstrings[s], StringComparison.Ordinal) >= 0)
+                        return f;
+                }
+            }
+
+            return null;
+        }
+
+        public void Update(bool hudOpen)
+        {
+            if (!hudOpen) return;
+
+            if (vehicleObj == null)
+            {
+                rescanCooldown -= Time.unscaledDeltaTime;
+                if (rescanCooldown <= 0f)
+                {
+                    rescanCooldown = 1.5f;
+                    BindVehicle(TargetVehicleName);
+                }
+                return;
+            }
+
+            if (distributorVar == null || (afrLiveVar == null && carbScrewVar == null && racingCarbVars.Count == 0) ||
+                alternatorBeltVar == null || rockerFsm == null || engineTempVar == null ||
+                oilPressureVar == null || (batteryChargeVar == null && batteryVoltsVar == null))
+            {
+                rescanCooldown -= Time.unscaledDeltaTime;
+                if (rescanCooldown <= 0f)
+                {
+                    rescanCooldown = 2.0f;
+                    try { DiscoverTuningFsms(); } catch { }
+                }
+            }
+
+            RefreshReadout();
+        }
+
+        public void FixedUpdate()
+        {
+            Update(true);
+        }
+
+        public void RefreshReadout()
+        {
+            Readout.VehicleName = TargetVehicleName;
+            Readout.VehicleFound = vehicleObj != null;
+            if (vehicleObj == null) return;
+
+            try
+            {
+                Rigidbody rb = vehicleObj.GetComponent<Rigidbody>();
+                if (rb != null) Readout.SpeedKmh = rb.velocity.magnitude * 3.6f;
+
+                if (drivetrain != null)
+                {
+                    Readout.Rpm = ReflectionHelper.GetFloat(drivetrain, 0f, "rpm");
+                    Readout.Gear = FormatGear(ReflectionHelper.GetInt(drivetrain, 1, "gear"));
+
+                    float dtFinal = ReflectionHelper.GetFloat(drivetrain, 0f, "finalDriveRatio");
+                    Readout.FinalDriveRatio = (dtFinal > 0.1f && dtFinal < 20f) ? dtFinal : 0f;
+                }
+
+                if (finalGearFsm != null && Readout.FinalDriveRatio <= 0.01f)
+                {
+                    FsmFloat fg = FsmHelper.FindFsmFloat(finalGearFsm, "Ratio", "FinalDrive", "GearRatio");
+                    if (fg != null && fg.Value > 0.1f && fg.Value < 20f)
+                        Readout.FinalDriveRatio = fg.Value;
+                }
+
+                Readout.EngineTemp = engineTempVar != null ? engineTempVar.Value : 0f;
+                Readout.OilPressure = oilPressureVar != null ? oilPressureVar.Value : 0f;
+
+                // Battery: convert to Volts or mark DEAD cleanly (avoid false DEAD when ignition is simply OFF)
+                bool deadFlag = batteryDeadVar != null && batteryDeadVar.Value;
+                if (batteryVoltsVar != null && !float.IsNaN(batteryVoltsVar.Value) &&
+                    batteryVoltsVar.Value > 0.1f && batteryVoltsVar.Value <= 16.5f)
+                {
+                    Readout.HasBatteryData = true;
+                    Readout.BatteryDeadFlag = deadFlag;
+                    Readout.BatteryCharge = batteryVoltsVar.Value;
+                }
+                else if (batteryChargeVar != null)
+                {
+                    Readout.HasBatteryData = true;
+                    float raw = batteryChargeVar.Value;
+                    if (float.IsNaN(raw) || deadFlag || raw <= 0.1f || raw >= 145.0f)
+                    {
+                        Readout.BatteryDeadFlag = true;
+                        Readout.BatteryCharge = 0f;
+                    }
+                    else if (raw <= 16.5f)
+                    {
+                        Readout.BatteryDeadFlag = false;
+                        Readout.BatteryCharge = raw;
+                    }
+                    else if (raw >= 100.0f)
+                    {
+                        // MSC 100..144 internal charge scale -> Volts (100=12.8V, 120=12.1V, 136=11.5V)
+                        Readout.BatteryDeadFlag = false;
+                        Readout.BatteryCharge = Mathf.Clamp(12.8f - ((raw - 100f) * 0.036f), 10.5f, 12.8f);
+                    }
+                    else
+                    {
+                        // Percentage 0..100 -> Volts
+                        Readout.BatteryDeadFlag = false;
+                        Readout.BatteryCharge = Mathf.Clamp(10.5f + (raw / 100f) * 2.3f, 10.5f, 12.8f);
+                    }
+                }
+                else if (batteryVoltsVar != null)
+                {
+                    Readout.HasBatteryData = true;
+                    Readout.BatteryDeadFlag = deadFlag || float.IsNaN(batteryVoltsVar.Value) || batteryVoltsVar.Value <= 0.1f;
+                    Readout.BatteryCharge = batteryVoltsVar.Value;
+                }
+                else
+                {
+                    Readout.HasBatteryData = false;
+                }
+
+                Readout.HasCamshaftData = camshaftFsm != null && camshaftVar != null;
+                if (Readout.HasCamshaftData) Readout.CamshaftAngleDeg = camshaftVar.Value;
+
+                Readout.HasDistributorData = distributorFsm != null && distributorVar != null;
+                if (Readout.HasDistributorData) Readout.DistributorAngleDeg = distributorVar.Value;
+
+                if (afrLiveVar != null && afrLiveVar.Value > 1.0f)
+                {
+                    Readout.HasCarburetorData = true;
+                    Readout.CarburetorAfr = afrLiveVar.Value;
+                }
+                else if (carbScrewVar != null && carbScrewVar.Value > 1.0f)
+                {
+                    Readout.HasCarburetorData = true;
+                    Readout.CarburetorAfr = carbScrewVar.Value;
+                }
+                else if (racingCarbVars.Count > 0)
+                {
+                    float sum = 0f;
+                    for (int i = 0; i < racingCarbVars.Count; i++) sum += racingCarbVars[i].Value;
+                    Readout.HasCarburetorData = true;
+                    Readout.CarburetorAfr = sum / racingCarbVars.Count;
+                }
+                else if (afrLiveVar != null)
+                {
+                    Readout.HasCarburetorData = true;
+                    Readout.CarburetorAfr = afrLiveVar.Value;
+                }
+                else
+                {
+                    Readout.HasCarburetorData = false;
+                }
+
+                Readout.HasAlternatorBeltData = alternatorBeltFsm != null && alternatorBeltVar != null;
+                if (Readout.HasAlternatorBeltData) Readout.AlternatorBeltTension = alternatorBeltVar.Value;
+
+                // Rocker Shaft 8 valves
+                Readout.HasRockerData = rockerFsm != null;
+                if (Readout.HasRockerData)
+                {
+                    for (int i = 0; i < 4; i++)
+                    {
+                        Readout.IntakeValves[i] = intakeVars[i] != null ? intakeVars[i].Value : 0f;
+                        Readout.ExhaustValves[i] = exhaustVars[i] != null ? exhaustVars[i].Value : 0f;
+                    }
+                }
+
+                // Suspension & Springs (UnityCar Axles + WheelColliders fallback + Rally FSMs)
+                bool hasValidWheel = wheelColliders.Count >= 4 && wheelColliders[0] != null && wheelColliders[2] != null;
+                Readout.HasSuspensionData = frontAxleObj != null || rearAxleObj != null || hasValidWheel;
+                if (frontAxleObj != null)
+                {
+                    Readout.FrontSpringRate = ReflectionHelper.GetFloat(frontAxleObj, 0f, "springRate", "suspensionRate");
+                    Readout.FrontBump = ReflectionHelper.GetFloat(frontAxleObj, 0f, "bumpRate", "shockRate", "damper");
+                    Readout.FrontRebound = ReflectionHelper.GetFloat(frontAxleObj, 0f, "reboundRate", "shockRate", "damper");
+                    Readout.FrontTravel = ReflectionHelper.GetFloat(frontAxleObj, 0f, "suspensionTravel");
+                    Readout.FrontAntiRoll = ReflectionHelper.GetFloat(frontAxleObj, 0f, "antiRollBarRate");
+                    Readout.FrontCamber = ReflectionHelper.GetFloat(frontAxleObj, 0f, "camber");
+                }
+                if (rearAxleObj != null)
+                {
+                    Readout.RearSpringRate = ReflectionHelper.GetFloat(rearAxleObj, 0f, "springRate", "suspensionRate");
+                    Readout.RearBump = ReflectionHelper.GetFloat(rearAxleObj, 0f, "bumpRate", "shockRate", "damper");
+                    Readout.RearRebound = ReflectionHelper.GetFloat(rearAxleObj, 0f, "reboundRate", "shockRate", "damper");
+                    Readout.RearTravel = ReflectionHelper.GetFloat(rearAxleObj, 0f, "suspensionTravel");
+                    Readout.RearAntiRoll = ReflectionHelper.GetFloat(rearAxleObj, 0f, "antiRollBarRate");
+                    Readout.RearCamber = ReflectionHelper.GetFloat(rearAxleObj, 0f, "camber");
+                }
+
+                if (hasValidWheel && Readout.FrontSpringRate <= 0.01f)
+                {
+                    Readout.FrontSpringRate = wheelColliders[0].suspensionSpring.spring;
+                    Readout.FrontBump = wheelColliders[0].suspensionSpring.damper;
+                    Readout.FrontRebound = wheelColliders[0].suspensionSpring.damper;
+                    Readout.FrontTravel = wheelColliders[0].suspensionDistance;
+
+                    Readout.RearSpringRate = wheelColliders[2].suspensionSpring.spring;
+                    Readout.RearBump = wheelColliders[2].suspensionSpring.damper;
+                    Readout.RearRebound = wheelColliders[2].suspensionSpring.damper;
+                    Readout.RearTravel = wheelColliders[2].suspensionDistance;
+                }
+
+                for (int i = 0; i < suspensionFsms.Count; i++)
+                {
+                    PlayMakerFSM sf = suspensionFsms[i];
+                    if (sf == null) continue;
+                    bool isFront = sf.gameObject.name.IndexOf("Front", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                   sf.gameObject.name.IndexOf("FL", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                   sf.gameObject.name.IndexOf("FR", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                    FsmFloat bump = FsmHelper.FindFsmFloat(sf, "Bump", "Compression");
+                    FsmFloat reb = FsmHelper.FindFsmFloat(sf, "Rebound", "Extension");
+                    if (isFront)
+                    {
+                        if (bump != null) Readout.FrontBump = bump.Value;
+                        if (reb != null) Readout.FrontRebound = reb.Value;
+                    }
+                    else
+                    {
+                        if (bump != null) Readout.RearBump = bump.Value;
+                        if (reb != null) Readout.RearRebound = reb.Value;
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore transient errors while parts reset or detach mid-frame
+            }
         }
 
         private static string FormatGear(int gearIndex)
@@ -314,62 +757,6 @@ namespace BetterCheatboxV2.Features
                 case 1: return "N";
                 default: return (gearIndex - 1).ToString();
             }
-        }
-
-        private static PlayMakerFSM FindPartFsm(string[] objectPaths)
-        {
-            for (int i = 0; i < objectPaths.Length; i++)
-            {
-                GameObject go = GameObject.Find(objectPaths[i]);
-                if (go == null) continue;
-
-                PlayMakerFSM[] fsms = go.GetComponents<PlayMakerFSM>();
-                if (fsms != null && fsms.Length > 0)
-                    return fsms[0];
-            }
-            return null;
-        }
-
-        private static FsmFloat FindFsmFloatInPaths(string[] objectPaths, string[] varNames)
-        {
-            for (int i = 0; i < objectPaths.Length; i++)
-            {
-                GameObject go = GameObject.Find(objectPaths[i]);
-                if (go == null) continue;
-
-                PlayMakerFSM[] fsms = go.GetComponents<PlayMakerFSM>();
-                for (int f = 0; f < fsms.Length; f++)
-                {
-                    FsmFloat found = FindAnyFloat(fsms[f], varNames);
-                    if (found != null)
-                        return found;
-                }
-            }
-            return null;
-        }
-
-        private static FsmFloat FindAnyFloat(PlayMakerFSM fsm, string[] names)
-        {
-            if (fsm == null) return null;
-            for (int i = 0; i < names.Length; i++)
-            {
-                FsmFloat val = fsm.FsmVariables.FindFsmFloat(names[i]);
-                if (val != null)
-                    return val;
-            }
-            return null;
-        }
-
-        private static FsmBool FindAnyBool(PlayMakerFSM fsm, string[] names)
-        {
-            if (fsm == null) return null;
-            for (int i = 0; i < names.Length; i++)
-            {
-                FsmBool val = fsm.FsmVariables.FindFsmBool(names[i]);
-                if (val != null)
-                    return val;
-            }
-            return null;
         }
     }
 }

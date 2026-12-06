@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using BetterCheatBoxNamespace.Core;
-using BetterCheatBoxNamespace.Models;
 using HutongGames.PlayMaker;
 using HutongGames.PlayMaker.Actions;
 using UnityEngine;
@@ -9,7 +8,7 @@ using UnityEngine;
 namespace BetterCheatBoxNamespace.Features
 {
     /// <summary>
-    /// Handles Timescaler & skips, Keys management, and Object Spawner.
+    /// Handles Timescaler, fast safe Skip-to-12:00 with player lock, skips, weather, and store restock.
     /// </summary>
     public class WorldToolsManager
     {
@@ -32,10 +31,18 @@ namespace BetterCheatBoxNamespace.Features
         private FloatCompare distanceCheck2;
         private FsmStateAction returnPosHook;
 
-        // Keys & Spawner
-        public PlayerKey[] PlayerKeys { get; private set; }
-        public TPItemsButton SpawnObjectList { get; private set; }
-        public int SpawnAmount = 1;
+        // Safe Skip-to-Time state
+        public bool IsSkippingToTime { get; private set; }
+        public int TargetSkipHour { get; private set; }
+        private float savedSunTimescale = 600f;
+        private Vector3 lockedPlayerPos;
+        private Rigidbody playerRb;
+        private bool leftStartingTargetHour;
+        private FsmBool playerStop;
+        private FsmString subtitleString;
+
+        // Faster than 1h/1s (2f) while keeping MSC's Sun FSM ticks intact so it doesn't CTD
+        private const float FastSkipTimescale = 0.25f;
 
         public void Initialize(Dictionary<string, Transform> sceneIndex)
         {
@@ -72,6 +79,8 @@ namespace BetterCheatBoxNamespace.Features
 
             Minutes = FsmVariables.GlobalVariables.GetFsmFloat("ClockMinutes");
             Day = FsmVariables.GlobalVariables.FindFsmInt("GlobalDay");
+            playerStop = FsmVariables.GlobalVariables.FindFsmBool("PlayerStop");
+            subtitleString = PlayMakerGlobals.Instance.Variables.FindFsmString("GUIsubtitle");
 
             GameObject clockGo = GameObject.Find("YARD/Building/Dynamics/SuomiClock/Clock");
             if (clockGo != null)
@@ -86,55 +95,126 @@ namespace BetterCheatBoxNamespace.Features
             GameObject bucketGo = GameObject.Find("bucket(itemx)");
             if (bucketGo != null)
                 KiljuTime = bucketGo.transform.FindFsm().FindFsmFloat("Time");
-
-            InitializeKeys();
-            InitializeSpawner(sceneIndex);
         }
 
-        private void InitializeKeys()
+        public int GetCurrentHour()
         {
-            PlayerKeys = new PlayerKey[]
-            {
-                new PlayerKey { buttonName = "Ferndale key", keyValue = FsmVariables.GlobalVariables.FindFsmInt("PlayerKeyFerndale") },
-                new PlayerKey { buttonName = "Gifu key",     keyValue = FsmVariables.GlobalVariables.FindFsmInt("PlayerKeyGifu") },
-                new PlayerKey { buttonName = "Hayosiko key", keyValue = FsmVariables.GlobalVariables.FindFsmInt("PlayerKeyHayosiko") },
-                new PlayerKey { buttonName = "Home key",     keyValue = FsmVariables.GlobalVariables.FindFsmInt("PlayerKeyHome") },
-                new PlayerKey { buttonName = "Ruscko key",   keyValue = FsmVariables.GlobalVariables.FindFsmInt("PlayerKeyRuscko") },
-                new PlayerKey { buttonName = "Satsuma key",  keyValue = FsmVariables.GlobalVariables.FindFsmInt("PlayerKeySatsuma") }
-            };
+            if (Hours == null)
+                return 0;
+
+            int hour = Hours.Value;
+            if (SecondHour != null && SecondHour.Value)
+                hour++;
+            return ((hour % 24) + 24) % 24;
         }
 
-        private void InitializeSpawner(Dictionary<string, Transform> sceneIndex)
+        public void ResetSkip()
         {
-            SpawnObjectList = new TPItemsButton { buttonName = "Spawn objects" };
+            IsSkippingToTime = false;
+            playerRb = null;
+        }
 
-            Transform firewood = null;
-            if (sceneIndex != null)
-                sceneIndex.TryGetValue("firewood", out firewood);
+        public void ToggleSkipToHour(int targetHour, Transform player)
+        {
+            int normalizedTarget = ((targetHour % 24) + 24) % 24;
 
-            SpawnObjectList.items = SpawnObjectList.items.Insert(new TPMeToObject
+            if (IsSkippingToTime)
             {
-                buttonName = "Firewood",
-                transform = firewood
-            });
-
-            GameObject createItemsGo = GameObject.Find("CreateItems");
-            if (createItemsGo != null)
-            {
-                PlayMakerFSM[] fsms = createItemsGo.GetComponents<PlayMakerFSM>();
-                for (int i = 0; i < fsms.Length; i++)
+                if (TargetSkipHour == normalizedTarget)
                 {
-                    PlayMakerFSM fsm = fsms[i];
-                    if (fsm == null) continue;
+                    StopSkipToTime(false);
+                    return;
+                }
 
-                    FsmGameObject prefab = fsm.FsmVariables.GetFsmGameObject("CreatePrefab");
-                    SpawnObjectList.items = SpawnObjectList.items.Insert(new TPMeToObject
-                    {
-                        buttonName = fsm.Fsm.Name,
-                        transform = (prefab != null && prefab.Value != null) ? prefab.Value.transform : null
-                    });
+                // Switch target hour mid-skip without unlocking player
+                TargetSkipHour = normalizedTarget;
+                leftStartingTargetHour = GetCurrentHour() != TargetSkipHour;
+                if (subtitleString != null)
+                    subtitleString.Value = string.Format("<color=#DC143C>Skipping to {0:00}:00 (character locked)...</color>", TargetSkipHour);
+                return;
+            }
+
+            if (TimeScale == null || Hours == null)
+                return;
+
+            TargetSkipHour = normalizedTarget;
+            savedSunTimescale = TimeScale.Value > 2f ? TimeScale.Value : 600f;
+            leftStartingTargetHour = GetCurrentHour() != TargetSkipHour;
+
+            if (player != null)
+            {
+                lockedPlayerPos = player.position;
+                playerRb = player.GetComponent<Rigidbody>();
+                if (playerRb != null)
+                {
+                    playerRb.velocity = Vector3.zero;
+                    playerRb.angularVelocity = Vector3.zero;
                 }
             }
+
+            if (playerStop != null)
+                playerStop.Value = true;
+
+            TimeScale.Value = FastSkipTimescale;
+            IsSkippingToTime = true;
+
+            if (subtitleString != null)
+                subtitleString.Value = string.Format("<color=#DC143C>Skipping to {0:00}:00 (character locked)...</color>", TargetSkipHour);
+        }
+
+        public void UpdateTimeSkip(Transform player)
+        {
+            if (!IsSkippingToTime)
+                return;
+
+            if (TimeScale == null || Hours == null)
+            {
+                StopSkipToTime(false);
+                return;
+            }
+
+            // Lock player position & velocity each frame while Sun FSM fast-forwards to prevent CTD/physics glitches
+            if (player != null)
+            {
+                player.position = lockedPlayerPos;
+                if (playerRb != null)
+                {
+                    playerRb.velocity = Vector3.zero;
+                    playerRb.angularVelocity = Vector3.zero;
+                }
+            }
+
+            if (playerStop != null)
+                playerStop.Value = true;
+
+            int currentHour = GetCurrentHour();
+            if (!leftStartingTargetHour)
+            {
+                if (currentHour != TargetSkipHour)
+                    leftStartingTargetHour = true;
+                return;
+            }
+
+            if (currentHour == TargetSkipHour)
+            {
+                StopSkipToTime(true);
+            }
+        }
+
+        private void StopSkipToTime(bool reachedTarget)
+        {
+            IsSkippingToTime = false;
+
+            if (TimeScale != null)
+                TimeScale.Value = savedSunTimescale > 2f ? savedSunTimescale : 600f;
+
+            if (playerStop != null)
+                playerStop.Value = false;
+
+            if (subtitleString != null)
+                subtitleString.Value = reachedTarget
+                    ? string.Format("<color=#4ADE80>Skipped to {0:00}:00</color>", TargetSkipHour)
+                    : "<color=#9C9CA8>Time skip cancelled</color>";
         }
 
         public void SkipUncle()
@@ -204,27 +284,6 @@ namespace BetterCheatBoxNamespace.Features
 
             InventoryFsm.SendEvent("DAY");
             InventoryFsm.SendEvent("PROCEED");
-        }
-
-        public void SpawnAtPlayer(TPMeToObject item, Transform player)
-        {
-            if (item == null || player == null)
-                return;
-
-            if (item.transforms != null)
-            {
-                for (int t = 0; t < item.transforms.Length; t++)
-                {
-                    if (item.transforms[t] == null) continue;
-                    for (int i = 0; i < SpawnAmount; i++)
-                        Object.Instantiate(item.transforms[t].gameObject, player.position, Quaternion.identity);
-                }
-            }
-            else if (item.transform != null)
-            {
-                for (int i = 0; i < SpawnAmount; i++)
-                    Object.Instantiate(item.transform.gameObject, player.position, Quaternion.identity);
-            }
         }
     }
 }
