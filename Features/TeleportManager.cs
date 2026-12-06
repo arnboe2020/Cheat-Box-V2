@@ -7,12 +7,12 @@ using UnityEngine;
 namespace BetterCheatBoxNamespace.Features
 {
     /// <summary>
-    /// Manages player teleportation to Store, Repair shop, Drag strip, and Loppe house.
+    /// Manages player teleportation to Home, Store, Repair shop, Drag strip, and Loppe house.
     /// </summary>
     public class TeleportManager
     {
-        // Outside the front door of the house (original Home button position, clear of garage/Satsuma)
-        private static readonly Vector3 HomeDoorCoords = new Vector3(-9.5f, 0.35f, 11.5f);
+        // Original BetterCheatBox Home coordinates (just outside the front door)
+        private static readonly Vector3 HomeCoords = new Vector3(-14f, -0.25f, 10f);
         // Vanilla abandoned mansion / Loppe House mod site coordinates
         private static readonly Vector3 LoppeHouseFallbackCoords = new Vector3(1360f, 10f, 796f);
 
@@ -30,7 +30,7 @@ namespace BetterCheatBoxNamespace.Features
                 new TPMeToObject
                 {
                     buttonName = "Home",
-                    vector = HomeDoorCoords
+                    vector = HomeCoords
                 },
                 new TPMeToObject
                 {

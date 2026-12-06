@@ -203,13 +203,13 @@ namespace BetterCheatBoxNamespace.UI
             GUILayout.Label(string.Format("<size={0}>Money:</size>", (int)(subtitleSize + 1)), CheatUITheme.SectionTitleStyle);
             if (cheats.Money == null)
             {
-                GUILayout.Button("Set 20000mk", CheatUITheme.DisabledButtonStyle);
+                GUILayout.Button("Add 20000mk", CheatUITheme.DisabledButtonStyle);
                 GUILayout.Button("Set 500000mk", CheatUITheme.DisabledButtonStyle);
             }
             else
             {
-                if (GUILayout.Button("Set 20000mk", CheatUITheme.ButtonStyle))
-                    cheats.Money.Value = 20000f;
+                if (GUILayout.Button("Add 20000mk", CheatUITheme.ButtonStyle))
+                    cheats.Money.Value += 20000f;
 
                 if (GUILayout.Button("Set 500000mk", CheatUITheme.ButtonStyle))
                     cheats.Money.Value = 500000f;
@@ -275,12 +275,12 @@ namespace BetterCheatBoxNamespace.UI
             GUILayout.Label(string.Format("<size={0}>Tools:</size>", (int)(subtitleSize + 1)), CheatUITheme.SectionTitleStyle);
 
             if (GUILayout.Button("Timescaler", activeSideTab == SideMenuTab.Timescaler ? CheatUITheme.ActiveButtonStyle : CheatUITheme.ButtonStyle))
-                ToggleSideTab(SideMenuTab.Timescaler);
+                ToggleSideTab(SideMenuTab.Timescaler, keysManager);
 
             if (keysManager == null || keysManager.Keys == null || keysManager.Keys.Count == 0)
                 GUILayout.Button("Keys", CheatUITheme.DisabledButtonStyle);
             else if (GUILayout.Button("Keys", activeSideTab == SideMenuTab.Keys ? CheatUITheme.ActiveButtonStyle : CheatUITheme.ButtonStyle))
-                ToggleSideTab(SideMenuTab.Keys);
+                ToggleSideTab(SideMenuTab.Keys, keysManager);
 
             GUILayout.Space(12f);
             GUILayout.Label(string.Format("<size={0}>Tuning Monitor [F9]:</size>", (int)(subtitleSize + 1)), CheatUITheme.SectionTitleStyle);
@@ -306,10 +306,12 @@ namespace BetterCheatBoxNamespace.UI
             GUILayout.EndVertical();
         }
 
-        private void ToggleSideTab(SideMenuTab tab)
+        private void ToggleSideTab(SideMenuTab tab, KeysManager keysManager = null)
         {
             activeSideTab = (activeSideTab == tab) ? SideMenuTab.None : tab;
             subMenuScroll = Vector2.zero;
+            if (activeSideTab == SideMenuTab.Keys && keysManager != null)
+                keysManager.RefreshModKeys();
         }
 
         private void DrawSideSubmenu(PlayerCheatsManager playerCheats, WorldToolsManager worldTools, KeysManager keysManager)

@@ -26,7 +26,7 @@ namespace BetterCheatBoxNamespace
         public override string ID => "CheatBoxV2";
         public override string Name => "Cheat Box V2";
         public override string Author => "ELS";
-        public override string Version => "1.1.7";
+        public override string Version => "1.2.3";
 
         // MSCLoader 1.4.2 Keybinds & Settings
         private SettingsKeybind guiKeybind;
@@ -198,30 +198,6 @@ namespace BetterCheatBoxNamespace
         public void AddLocation(TPMeToObject location)
         {
             teleportManager.AddLocation(location);
-        }
-
-        /// <summary>
-        /// Public API for external mods (e.g. Loppe House) to register a PlayMaker Global Int key.
-        /// </summary>
-        public void RegisterGlobalFsmKey(string displayName, string globalFsmIntName)
-        {
-            keysManager.RegisterGlobalFsmKey(displayName, globalFsmIntName);
-        }
-
-        /// <summary>
-        /// Public API for external mods to register a PlayMaker Global Bool key.
-        /// </summary>
-        public void RegisterGlobalFsmBoolKey(string displayName, string globalFsmBoolName)
-        {
-            keysManager.RegisterGlobalFsmBoolKey(displayName, globalFsmBoolName);
-        }
-
-        /// <summary>
-        /// Public API for external mods to register a custom callback-driven key toggle.
-        /// </summary>
-        public void RegisterCustomKey(string displayName, Func<bool> isOwnedGetter, Action<bool> setOwnedSetter)
-        {
-            keysManager.RegisterCustomKey(displayName, isOwnedGetter, setOwnedSetter);
         }
 
         private void UpdateUpscale()

@@ -11,18 +11,18 @@ About 80% of the code in this mod was written with AI. This is my own version bu
 - **Cheat Menu (`K`)** in a Crimson Red & Black layout
 - **Teleports**: Home (outside front door), Store, Repair shop, Drag strip, and **Loppe house**
 - **Needs & Godmode**: Freeze needs, set full fatigue, or toggle **Godmode** (blocks death and freezes needs)
-- **Money**: Quick-set `20000mk`, `500000mk`, or any custom amount
+- **Money**: Stackable **Add 20000mk**, **Set 500000mk**, or any custom amount
 - **Police & System**: Toggle highway police / cops at home, save & exit to menu, noclip/fly (UI toggle + WASD), and upscaled screenshots
 - **World Tools**:
   - **Timescaler & Skips**: Clock speed presets (`1 hour = 1 sec`, `Default`, `1 hour = 1 hour`), **Skip to time (Locked)** (`08:00`, `12:00`, `20:00` — fast skip while locking player position/needs to prevent CTDs), skip Uncle, skip post order, skip repair work, skip Kilju wait, weekday selector, weather randomizer, store restock, physics speed
-  - **Keys (Mod-Friendly)**: Standalone `KeysManager` for vanilla keys, automatic mod key discovery (e.g. Loppe House), and public `RegisterGlobalFsmKey` / `RegisterCustomKey` APIs for external mods
+  - **Keys**: Toggle the 6 stock game keys (`Ferndale`, `Gifu`, `Hayosiko`, `Home`, `Ruscko`, `Satsuma`) directly from the Keys submenu
 - **Live Tuning Monitor (`F9`)**: Read-only Satsuma HUD scanning all engine/chassis FSMs for speed, gear, RPM, final drive ratio, estimated 4th-gear top speed, coolant temp, oil pressure, battery Voltage/`DEAD` status, cam alignment, distributor timing, carburetor AFR, alternator belt tension, individual intake/exhaust valve readouts, suspension readouts, switchable **Lindell Inspection** / **Race & NOS** distributor guides (with & without NOS + mod disclaimer), plus a dedicated **Rally Strut & Suspension Guide** window
 
 ## How it differs from the original BetterCheatBox (by ELS122)
 
 - **Removed clutter**: Cut the entire "Teleport to me:" item list, removed all extra "Teleport me to:" destinations (kept Home, Store, Repair shop, Drag strip + Loppe house), and removed Spawn objects, Pause, Car debug, and House floor.
 - **Added Loppe house teleport**: Added a direct teleport for the Loppe House mod.
-- **Added Godmode & bumped money**: Replaced `3000mk` with `20000mk` and added a Godmode toggle right inside the Needs section.
+- **Added Godmode & stackable 20k**: Replaced `Set 3000mk` with stackable `Add 20000mk` and added a Godmode toggle right inside the Needs section.
 - **Added the F9 Tuning Monitor & Strut Guide**: Built-in read-only Satsuma tuning window with color-coded targets for Lindell Inspection and Race/NOS setups, plus a dedicated Rally Strut click & feel guide.
 - **New look & code rewrite**: Switched to a Crimson Red & Black IMGUI theme, split the single `.cs` file into a proper multi-file C# project, updated lifecycle/settings calls to MSCLoader 1.4.2 (`ModSetup` / `SetupFunction`), fixed `float.Parse` input crashes, and cached scene/part lookups instead of scanning all objects repeatedly.
 
@@ -36,42 +36,37 @@ About 80% of the code in this mod was written with AI. This is my own version bu
 
 Copy `CheatBoxV2.dll` into your `My Summer Car\Mods` folder.
 
-## For Mod Authors: Adding Custom Keys
-
-Cheat Box V2 supports adding your own mod keys (such as custom houses or vehicles) to the **Keys** menu in three ways — without requiring a hard dependency on `CheatBoxV2.dll`:
-
-### Option 1: Automatic (No Code Needed)
-If your mod stores its key as a PlayMaker Global variable (`FsmInt` or `FsmBool`) prefixed with `PlayerKey` (e.g. `PlayerKeyLoppeHouse` or `PlayerKeyMyCar`), `KeysManager` detects and adds it automatically.
-
-### Option 2: Soft Integration in `OnLoad` (Recommended)
-Call Cheat Box V2 via MSCLoader + reflection inside your mod's `OnLoad()` so your mod still works if Cheat Box V2 is not installed:
-
-```csharp
-Mod cheatBox = ModLoader.GetMod("CheatBoxV2");
-if (cheatBox != null)
-{
-    // 1) Custom C# bool / save property (getter + setter):
-    cheatBox.GetType().GetMethod("RegisterCustomKey")?.Invoke(cheatBox, new object[]
-    {
-        "Loppe House key",
-        (Func<bool>)(() => hasLoppeKey),
-        (Action<bool>)(owned => hasLoppeKey = owned)
-    });
-
-    // 2) Or a PlayMaker Global FsmInt (0/1) or FsmBool (false/true):
-    // cheatBox.GetType().GetMethod("RegisterGlobalFsmKey")?.Invoke(cheatBox, new object[] { "My key", "MyGlobalIntName" });
-    // cheatBox.GetType().GetMethod("RegisterGlobalFsmBoolKey")?.Invoke(cheatBox, new object[] { "My key", "MyGlobalBoolName" });
-}
-```
-
-Load order does not matter — registrations made before or after Cheat Box V2 loads are preserved.
-
-### Option 3: Source Edit
-If compiling your own fork, add entries inside `KeysManager.Initialize()` in `Features/KeysManager.cs`.
-
 ## Changelog (AI-Generated Notes)
 
 > Note: The changelog below is written and maintained by the AI assistant as each update is made.
+
+### V1.2.3
+- Reverted the Keys submenu strictly to the 6 stock game keys (`Ferndale`, `Gifu`, `Hayosiko`, `Home`, `Ruscko`, `Satsuma`) and removed custom keys documentation.
+
+### V1.2.2
+- Removed the separate `CheatBoxKeyAdder` companion mod and `CustomKeys.txt` / flag-scanner bloat so custom keys stay strictly inside each modder's own mod (`RegisterCustomKey`, `RegisterGlobalFsmKey`, `RegisterGlobalFsmBoolKey`, `PlayerKey*` globals, or `[CheatBoxKey]` attribute).
+
+### V1.2.3 & V1.2.2 (Modded Keys Experiment — Unsuccessful)
+- **What we tried**: Attempted to build automatic custom mod key detection and unified composite door/ownership unlocking for mods like LoppeHouse (versions V1.1.6 through V1.2.2).
+- **Why we gave up**: Custom modded houses and items handle door locks, purchase states, and inventory keys in vastly different, non-standard ways across different mod authors (often requiring specific custom save scripts or state machines). Trying to auto-detect or force-unlock them universally proved unreliable and cluttered both the code and UI.
+- **Resolution**: Completely reverted mod key discovery and custom key menus back to the clean, reliable 6 stock game keys (`Ferndale`, `Gifu`, `Hayosiko`, `Home`, `Ruscko`, `Satsuma`).
+
+### V1.2.1
+- Upgraded `KeysManager` with `CompositeModKeyEntry` so modded houses/vehicles (like **LoppeHouse** and other custom properties) combine all key, `bought`/`owned`/`unlocked`/`canOpen`, and inverted `locked`/`forSale` flags across mod assemblies, nested objects (depth 2), and recursive child door `PlayMakerFSM`s into one clean toggle that actually unlocks doors and lets you inside.
+- Removed the in-menu `+ Add / Browse Keys` UI from Cheat Box V2 so the Keys panel stays clutter-free, and moved the custom key adder & mod flag scanner into its own standalone companion mod (`CheatBoxKeyAdder`).
+
+### V1.2.0
+- Audited vanilla MSC stock keys (`Ferndale`, `Gifu`, `Hayosiko`, `Home`, `Ruscko`, `Satsuma`) and verified all 6 `PlayerKey*` globals resolve and toggle via `GlobalVarKeyEntry`.
+- Upgraded `KeysManager` with deep assembly-level discovery (`mod.GetType().Assembly`, static fields, 1-level nested save objects, live scene `MonoBehaviour`s regardless of GameObject name, and attached `PlayMakerFSM`s) plus broader `Bought`/`Owned`/`ForSale`/`Locked`/`Key` matching for mods like **LoppeHouse**.
+- Added **+ Add / Browse Keys** right inside the Keys panel: enter a Global var / `ModID.field` manually or click **Scan Loaded Mods** to inspect live mod booleans/ints and pin any flag as a `YES`/`NO` cheat toggle (persisted in `CustomKeys.txt` with `[X]` remove support).
+
+### V1.1.9
+- Restored the exact original `BetterCheatBox` **Home** teleport coordinates (`-14, -0.25, 10`) just outside the house front door, removing `SpawnToHome` which spawned the player indoors.
+
+### V1.1.8
+- Redid `KeysManager` to scan loaded `MSCLoader` mods and `LoppeHouse` C#/FSM ownership/key flags directly (with live refresh when opening the Keys tab or clicking **Refresh mod keys**).
+- Changed `Set 20000mk` to stackable **Add 20000mk** (`Money += 20000`).
+- Updated **Home** teleport to resolve `SpawnToHome` or step cleanly just outside `YARD/Building/Dynamics/DoorFront` (raycasted to porch/ground) with classic yard coordinates fallback.
 
 ### V1.1.7
 - Restored the `1 hour = 1 sec` timescale preset alongside a dedicated **Skip to time (Locked)** section featuring **08:00**, **12:00**, and **20:00** quick skips.
